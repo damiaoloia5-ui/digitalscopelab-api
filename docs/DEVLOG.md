@@ -92,3 +92,12 @@
 - **调试记录**：发现并修复草稿初始化时序缺陷（自动保存可能用空文档覆盖已存草稿——suppressAutosave + 无文档不覆盖双保险）；工具栏补丁曾因 prettier 格式差异未命中（浏览器实测暴露），重放后通过。
 - **遗留**：像素级真实拖拽在无头环境下未实测（命令链已由改名/字段路径验证），Staging 冒烟时人工确认。
 - **Commit**：见 git log。
+
+## 2026-09-05 · Phase 7 — 自动布局
+
+- **主要完成**：elkjs 懒加载布局服务（`services/layout.ts`，纯 TS 可单测；ELK layered，仅用户触发时动态 import——客户端优先）；布局边取反向使被引用表位于左/上（符合 ER 阅读习惯）；store `applyAutoLayout`（批量位移 → applyLayoutCommand 单命令可整体撤销 → 自动 fit）；画布工具栏「整理 ⇢ / ⇣」双方向按钮。
+- **架构/数据库变化**：新增依赖 elkjs（diagram-web，懒加载不进首屏包）；vitest 测试范围扩至 diagram-web。
+- **测试结果**：5 项布局单测（全节点有限坐标/无重叠、LR 与 TB 层次方向、写回合法文档、12 实体稳定性）；verify 全绿（163 测试 / 4 构建）。
+- **浏览器实测**：示例图布局前后坐标对比（网格单行 → 三层结构 teachers→courses/students→enrollments），自动 fit 72%，elkjs 懒 chunk 正常；视觉评审 8/10（商业工具水准）。
+- **遗留**：超大图（数百实体）性能未压测（Backlog）；边穿节点个别场景仍存在（正交路由后续迭代）。
+- **Commit**：见 git log。
