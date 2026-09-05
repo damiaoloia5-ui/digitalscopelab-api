@@ -18,7 +18,11 @@ import { prisma } from '../../lib/prisma'
 export interface AdminOverviewData {
   users: { total: number; createdToday: number; banned: number }
   projects: { total: number; createdToday: number }
-  diagrams: { total: number; createdToday: number }
+  diagrams: {
+    total: number
+    createdToday: number
+    byType: Array<{ type: string; count: number }>
+  }
   sessions: { active: number }
 }
 
@@ -75,11 +79,22 @@ export async function getOverview(): Promise<AdminOverviewData> {
     prisma.diagram.count({ where: { deletedAt: null, createdAt: { gte: startOfDay } } }),
     prisma.session.count({ where: { expiresAt: { gt: new Date() } } }),
   ])
+  const diagramsByType = await prisma.diagram.groupBy({
+    by: ['type'],
+    where: { deletedAt: null },
+    _count: { _all: true },
+  })
 
   return {
     users: { total: usersTotal, createdToday: usersToday, banned },
     projects: { total: projectsTotal, createdToday: projectsToday },
-    diagrams: { total: diagramsTotal, createdToday: diagramsToday },
+    diagrams: {
+      total: diagramsTotal,
+      createdToday: diagramsToday,
+      byType: diagramsByType
+        .map((row) => ({ type: row.type, count: row._count._all }))
+        .sort((a, b) => b.count - a.count),
+    },
     sessions: { active: sessionsActive },
   }
 }

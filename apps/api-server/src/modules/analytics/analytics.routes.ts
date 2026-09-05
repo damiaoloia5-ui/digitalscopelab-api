@@ -18,6 +18,7 @@ export const ANALYTICS_EVENT_TYPES = [
   'page_view',
   'parse_success',
   'parse_failure',
+  'diagram_created',
   'diagram_generated',
   'export_png',
   'export_svg',
@@ -29,13 +30,14 @@ export const ANALYTICS_EVENT_TYPES = [
 /** 事件级 props 白名单：禁止客户端提交任意键值（PII/SQL 原文防泄漏） */
 const EVENT_PROP_WHITELIST: Record<(typeof ANALYTICS_EVENT_TYPES)[number], readonly string[]> = {
   page_view: ['page'],
-  parse_success: ['entities', 'relations', 'durationMs'],
-  parse_failure: ['issues'],
-  diagram_generated: ['entities', 'relations'],
-  export_png: [],
-  export_svg: [],
-  export_json: [],
-  save_cloud: ['mode'],
+  parse_success: ['diagramType', 'entities', 'relations', 'durationMs'],
+  parse_failure: ['diagramType', 'issues'],
+  diagram_created: ['diagramType'],
+  diagram_generated: ['diagramType', 'entities', 'relations', 'connections'],
+  export_png: ['diagramType'],
+  export_svg: ['diagramType'],
+  export_json: ['diagramType'],
+  save_cloud: ['mode', 'diagramType'],
   login_success: ['method'],
 }
 

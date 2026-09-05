@@ -193,7 +193,11 @@ export interface DiagramsListData {
 export interface AdminOverviewData {
   users: { total: number; createdToday: number; banned: number }
   projects: { total: number; createdToday: number }
-  diagrams: { total: number; createdToday: number }
+  diagrams: {
+    total: number
+    createdToday: number
+    byType: Array<{ type: string; count: number }>
+  }
   sessions: { active: number }
 }
 
