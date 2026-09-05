@@ -137,3 +137,19 @@ model SiteConfig {
   value     String
   updatedAt DateTime @updatedAt
 }
+
+/// 轻量使用事件（P11）：漏斗分析基础（打开→生成→导出→保存→回访）
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  /// 事件类型（应用层常量联合）
+  type      String
+  /// 补充属性 JSON 文本（长度受限）
+  props     String?
+  userId    String?
+  /// 匿名访客标识（客户端生成，localStorage 持久）
+  visitorId String?
+  createdAt DateTime @default(now())
+
+  @@index([type, createdAt])
+  @@index([createdAt])
+}

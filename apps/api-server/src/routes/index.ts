@@ -5,6 +5,7 @@ import { APP_VERSION } from '@digitalscopelab/config'
 import { getEnv } from '../config/env'
 import { sendSuccess } from '../lib/response'
 import { authRouter } from '../modules/auth/auth.routes'
+import { analyticsRouter } from '../modules/analytics/analytics.routes'
 import { adminRouter } from '../modules/admin/admin.routes'
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
@@ -69,6 +70,7 @@ apiV1Router.get('/', (_req, res) => {
       { method: 'GET', path: '/api/v1/admin/logs', summary: '管理员操作审计' },
       { method: 'GET', path: '/api/v1/admin/system', summary: '系统状态（内存/DB）' },
       { method: 'GET/PUT', path: '/api/v1/admin/config', summary: '站点配置 KV' },
+      { method: 'POST', path: '/api/v1/analytics/events', summary: '批量上报使用事件（≤20/次）' },
     ],
   })
 })
@@ -79,3 +81,4 @@ apiV1Router.use('/auth', authRouter)
 apiV1Router.use('/projects', projectsRouter)
 apiV1Router.use('/diagrams', diagramsRouter)
 apiV1Router.use('/admin', adminRouter)
+apiV1Router.use('/analytics', analyticsRouter)

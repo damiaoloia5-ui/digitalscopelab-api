@@ -1,6 +1,8 @@
 import { Router } from 'express'
 import { z } from 'zod'
 
+import { aggregateEvents } from '../analytics/analytics.routes'
+
 import { sendSuccess } from '../../lib/response'
 import { currentUser, requireAdmin } from '../../middleware/auth'
 import { validate } from '../../middleware/validate'
@@ -92,6 +94,19 @@ adminRouter.get('/system', async (_req, res, next) => {
     next(error)
   }
 })
+
+adminRouter.get(
+  '/analytics',
+  validate({ query: z.object({ days: z.coerce.number().int().min(1).max(90).default(14) }) }),
+  async (req, res, next) => {
+    try {
+      const { days } = req.validated?.query as { days: number }
+      sendSuccess(res, await aggregateEvents(days))
+    } catch (error) {
+      next(error)
+    }
+  },
+)
 
 adminRouter.get('/config', async (_req, res, next) => {
   try {

@@ -129,3 +129,11 @@
 - **浏览器实测**：旧管理员会话直入概览（真实统计：3 用户/1 项目/1 图表/DB 124KB/RSS 98MB）；用户页三行数据、完整手机号不出现在 DOM（139****1111）✓。
 - **遗留**：维护模式拦截中间件（P12）；登录历史（P11 analytics）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · Phase 11 — 数据统计与 SEO
+
+- **主要完成**：AnalyticsEvent 表（migration `analytics_events`，(type,createdAt) 索引）+ 批量上报 API（≤20/次、类型白名单、游客 visitorId、props 截断）；packages/analytics 客户端（缓冲+批量+sendBeacon+pagehide 兜底+失败静默，4 项单测）；埋点接入（page_view / parse_success / parse_failure / diagram_generated / export_png/svg/json / save_cloud / login_success{method}）；Admin 使用统计页（每日聚合 + 轻量 SVG 柱状图 + 事件切换 + 总量）；SEO：main-web 与 diagram-web robots.txt + sitemap.xml + 路由级动态 title/description/canonical/Open Graph + 主站面向搜索意图的首页 meta。
+- **架构/数据库变化**：新增 AnalyticsEvent；新包 @digitalscopelab/analytics。
+- **测试结果**：8 项新测试（tracker 缓冲/超时/flush/静默 ×4 + 上报校验/越权聚合 ×4）；verify 全绿（191 测试 / 4 构建）。
+- **遗留**：sitemap 域名占位需部署时替换（Nginx sub_filter 或构建参数）；结构化数据 JSON-LD（Backlog）。
+- **Commit**：见 git log。
