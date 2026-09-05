@@ -67,3 +67,11 @@
 - **调试记录**：修复 5 个真实解析缺陷——SET NULL/SET DEFAULT 分支 token 消费错位、IF NOT EXISTS 未消费 IF、科学计数法符号丢失、表选项循环吞掉下一条语句（skipSemis 越权）、非 CREATE 分支双重复原吃掉后续语句。
 - **遗留**：PostgreSQL 等其他方言（Parser 按方言分发预留）；多列 UNIQUE 在字段级仅标记单列。
 - **Commit**：见 git log。
+
+## 2026-09-05 · Phase 4 — DiagramDocument 领域模型 v1
+
+- **主要完成**：`packages/diagram-core/src/document/`——v1 类型（version/type/nodes/edges/viewport/settings/metadata，ER 实体节点与关系边，开放判别字段为未来图类型预留）；zod schema（跨集合结构校验：节点/字段 id 唯一、边引用存在性）；版本迁移注册表（v1 恒等、缺 version/超前版本可读报错）；`erModelToDocument`（稳定 id 生成与重名去重、网格初始位置、关系端点解析、字段外键指向回填、自引用支持）；命令栈（纯函数式 apply/revert，11 个命令工厂：移动/布局批量/重命名/字段增改删/节点增删（连带边）/关系增删/视口/文档名）。
+- **架构/数据库变化**：diagram-core 新增 zod 运行时依赖（文档边界校验）。
+- **测试结果**：26 项新测试（schema 校验/迁移/序列化往返/转换/命令栈不可变性与 undo-redo 一致性）；verify 全绿（156 测试 / 4 构建）。
+- **遗留**：无。
+- **Commit**：见 git log。

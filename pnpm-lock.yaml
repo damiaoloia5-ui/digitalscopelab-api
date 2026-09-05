@@ -238,6 +238,10 @@ importers:
         version: 5.9.3
 
   packages/diagram-core:
+    dependencies:
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
     devDependencies:
       '@digitalscopelab/config':
         specifier: workspace:*

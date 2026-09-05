@@ -14,5 +14,8 @@
     "@digitalscopelab/config": "workspace:*",
     "typescript": "^5.8.3",
     "vitest": "^3.2.7"
+  },
+  "dependencies": {
+    "zod": "^3.25.76"
   }
 }
