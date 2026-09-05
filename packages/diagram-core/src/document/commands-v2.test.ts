@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { erSemanticOf } from './semantics'
 
 import { parseSqlToErModel } from '../sql'
 
@@ -55,7 +56,7 @@ describe('CommandStack（v2）', () => {
   it('size 是 getter（修复 v1 冻结值缺陷）', () => {
     const stack = createCommandStack()
     let document = buildDocument()
-    const entityId = document.semantic.entities[0]?.id as string
+    const entityId = erSemanticOf(document).entities[0]?.id as string
 
     expect(stack.size).toBe(0)
     document = stack.execute(
@@ -84,7 +85,7 @@ describe('CommandStack（v2）', () => {
     const stack = createCommandStack()
     let document = buildDocument()
     const original = document
-    const entityId = document.semantic.entities[0]?.id as string
+    const entityId = erSemanticOf(document).entities[0]?.id as string
 
     document = stack.execute(
       moveElementCommand('relational', {
@@ -106,7 +107,7 @@ describe('CommandStack（v2）', () => {
   it('新命令使 redo 失效', () => {
     const stack = createCommandStack()
     let document = buildDocument()
-    const entityId = document.semantic.entities[0]?.id as string
+    const entityId = erSemanticOf(document).entities[0]?.id as string
 
     document = stack.execute(
       moveElementCommand('relational', {
@@ -135,7 +136,7 @@ describe('坐标按 notation 视图分离', () => {
   it('relational 移动不影响 chen 坐标；视口互不覆盖', () => {
     const stack = createCommandStack()
     let document = buildDocument()
-    const entityId = document.semantic.entities[0]?.id as string
+    const entityId = erSemanticOf(document).entities[0]?.id as string
     const before = document.views.chen.positions[entityId]
 
     document = stack.execute(
@@ -176,21 +177,24 @@ describe('实体/字段命令', () => {
   it('添加字段并撤销（校验通过）', () => {
     const stack = createCommandStack()
     let document = buildDocument()
-    const entityId = document.semantic.entities[0]?.id as string
+    const entityId = erSemanticOf(document).entities[0]?.id as string
 
     document = stack.execute(addFieldCommand(entityId, newField), document)
-    expect(document.semantic.entities[0]?.fields).toHaveLength(3)
+    expect(erSemanticOf(document).entities[0]?.fields).toHaveLength(3)
     expect(() => parseDocumentV2(document)).not.toThrow()
 
     document = stack.undo(document)
-    expect(document.semantic.entities[0]?.fields.map((field) => field.name)).toEqual(['id', 'name'])
+    expect(erSemanticOf(document).entities[0]?.fields.map((field) => field.name)).toEqual([
+      'id',
+      'name',
+    ])
   })
 
   it('修改字段（PK 切换同步 nullable）', () => {
     const stack = createCommandStack()
     let document = buildDocument()
-    const entityId = document.semantic.entities[0]?.id as string
-    const field = document.semantic.entities[0]?.fields[1]
+    const entityId = erSemanticOf(document).entities[0]?.id as string
+    const field = erSemanticOf(document).entities[0]?.fields[1]
     if (field === undefined) throw new Error('fixture')
 
     document = stack.execute(
@@ -201,17 +205,17 @@ describe('实体/字段命令', () => {
       }),
       document,
     )
-    expect(document.semantic.entities[0]?.fields[1]?.name).toBe('full_name')
+    expect(erSemanticOf(document).entities[0]?.fields[1]?.name).toBe('full_name')
     document = stack.undo(document)
-    expect(document.semantic.entities[0]?.fields[1]?.name).toBe('name')
+    expect(erSemanticOf(document).entities[0]?.fields[1]?.name).toBe('name')
   })
 
   it('级联删除 FK 字段连带关系；撤销完整恢复', () => {
     let document = buildDocument()
-    const ordersId = document.semantic.entities[1]?.id as string
-    const fkFieldId = document.semantic.entities[1]?.fields.find((f) => f.name === 'user_id')
+    const ordersId = erSemanticOf(document).entities[1]?.id as string
+    const fkFieldId = erSemanticOf(document).entities[1]?.fields.find((f) => f.name === 'user_id')
       ?.id as string
-    expect(document.semantic.relations).toHaveLength(1)
+    expect(erSemanticOf(document).relations).toHaveLength(1)
 
     const stack = createCommandStack()
     document = stack.execute(
@@ -219,20 +223,20 @@ describe('实体/字段命令', () => {
       document,
     )
 
-    expect(document.semantic.entities[1]?.fields.map((f) => f.name)).toEqual(['id'])
-    expect(document.semantic.relations).toHaveLength(0)
+    expect(erSemanticOf(document).entities[1]?.fields.map((f) => f.name)).toEqual(['id'])
+    expect(erSemanticOf(document).relations).toHaveLength(0)
     expect(() => parseDocumentV2(document)).not.toThrow()
 
     document = stack.undo(document)
-    expect(document.semantic.entities[1]?.fields).toHaveLength(2)
-    expect(document.semantic.relations).toHaveLength(1)
+    expect(erSemanticOf(document).entities[1]?.fields).toHaveLength(2)
+    expect(erSemanticOf(document).relations).toHaveLength(1)
     expect(() => parseDocumentV2(document)).not.toThrow()
   })
 
   it('最后一字段保护', () => {
     const document = buildDocument()
-    const entityId = document.semantic.entities[0]?.id as string
-    const fieldId = document.semantic.entities[0]?.fields[0]?.id as string
+    const entityId = erSemanticOf(document).entities[0]?.id as string
+    const fieldId = erSemanticOf(document).entities[0]?.fields[0]?.id as string
     expect(() => createRemoveFieldCascadeCommand(document, entityId, fieldId)).not.toThrow()
     // users 有 2 字段：删 1 个合法；构造单字段实体再删 → 拒绝
     const single = parseDocumentV2(
@@ -241,8 +245,8 @@ describe('实体/字段命令', () => {
     expect(() =>
       createRemoveFieldCascadeCommand(
         single,
-        single.semantic.entities[0]?.id as string,
-        single.semantic.entities[0]?.fields[0]?.id as string,
+        erSemanticOf(single).entities[0]?.id as string,
+        erSemanticOf(single).entities[0]?.fields[0]?.id as string,
       ),
     ).toThrow(/至少保留一个字段/)
   })
@@ -251,17 +255,17 @@ describe('实体/字段命令', () => {
     let document = buildDocument()
     const stack = createCommandStack()
 
-    const users = document.semantic.entities[0]
-    const relations = document.semantic.relations.filter(
+    const users = erSemanticOf(document).entities[0]
+    const relations = erSemanticOf(document).relations.filter(
       (relation) => relation.sourceEntityId === users?.id || relation.targetEntityId === users?.id,
     )
     document = stack.execute(removeEntitySnapshotCommand(users as never, relations), document)
-    expect(document.semantic.entities.map((entity) => entity.name)).toEqual(['orders'])
-    expect(document.semantic.relations).toHaveLength(0)
+    expect(erSemanticOf(document).entities.map((entity) => entity.name)).toEqual(['orders'])
+    expect(erSemanticOf(document).relations).toHaveLength(0)
 
     document = stack.undo(document)
-    expect(document.semantic.entities).toHaveLength(2)
-    expect(document.semantic.relations).toHaveLength(1)
+    expect(erSemanticOf(document).entities).toHaveLength(2)
+    expect(erSemanticOf(document).relations).toHaveLength(1)
   })
 
   it('添加实体（带坐标）与关系', () => {
@@ -286,7 +290,7 @@ describe('实体/字段命令', () => {
       ],
     }
     document = stack.execute(addEntityCommand(entity, 'relational', { x: 400, y: 0 }), document)
-    expect(document.semantic.entities).toHaveLength(3)
+    expect(erSemanticOf(document).entities).toHaveLength(3)
     expect(document.views.relational.positions['entity-tags']).toEqual({ x: 400, y: 0 })
 
     const relation = {
@@ -302,11 +306,11 @@ describe('实体/字段命令', () => {
       attributeFieldIds: [],
     }
     document = stack.execute(addRelationCommand(relation), document)
-    expect(document.semantic.relations).toHaveLength(2)
+    expect(erSemanticOf(document).relations).toHaveLength(2)
     expect(() => parseDocumentV2(document)).not.toThrow()
 
     document = stack.undo(document)
-    expect(document.semantic.relations).toHaveLength(1)
+    expect(erSemanticOf(document).relations).toHaveLength(1)
   })
 })
 
@@ -314,7 +318,7 @@ describe('关系语义命令（用户编辑）', () => {
   it('修改 cardinality/name/participation 并置 inferred=false；撤销恢复推断值', () => {
     const stack = createCommandStack()
     let document = buildDocument()
-    const relation = document.semantic.relations[0]
+    const relation = erSemanticOf(document).relations[0]
     if (relation === undefined) throw new Error('fixture')
 
     expect(relation.inferred).toBe(true)
@@ -331,24 +335,24 @@ describe('关系语义命令（用户编辑）', () => {
       document,
     )
 
-    const updated = document.semantic.relations[0]
+    const updated = erSemanticOf(document).relations[0]
     expect(updated).toMatchObject({ name: '归属', cardinality: 'M:N', inferred: false })
 
     document = stack.undo(document)
-    expect(document.semantic.relations[0]?.inferred).toBe(true)
-    expect(document.semantic.relations[0]?.cardinality).toBe('1:N')
+    expect(erSemanticOf(document).relations[0]?.inferred).toBe(true)
+    expect(erSemanticOf(document).relations[0]?.cardinality).toBe('1:N')
   })
 
   it('removeRelationCommand 往返', () => {
     const stack = createCommandStack()
     let document = buildDocument()
-    const relation = document.semantic.relations[0]
+    const relation = erSemanticOf(document).relations[0]
     if (relation === undefined) throw new Error('fixture')
 
     document = stack.execute(removeRelationCommand(relation), document)
-    expect(document.semantic.relations).toHaveLength(0)
+    expect(erSemanticOf(document).relations).toHaveLength(0)
     document = stack.undo(document)
-    expect(document.semantic.relations).toHaveLength(1)
+    expect(erSemanticOf(document).relations).toHaveLength(1)
   })
 })
 
@@ -369,20 +373,20 @@ describe('投影与布局命令', () => {
   it('applyLayoutCommand 批量位移可整体撤销（relational 坐标）', () => {
     const stack = createCommandStack()
     let document = buildDocument()
-    const moves = document.semantic.entities.map((entity) => ({
+    const moves = erSemanticOf(document).entities.map((entity) => ({
       elementId: entity.id,
       from: positionOf(document, entity.id),
       to: { x: 999, y: 999 },
     }))
 
     document = stack.execute(applyLayoutCommand('relational', moves), document)
-    for (const entity of document.semantic.entities) {
+    for (const entity of erSemanticOf(document).entities) {
       expect(positionOf(document, entity.id)).toEqual({ x: 999, y: 999 })
     }
 
     document = stack.undo(document)
     const restored = buildDocument()
-    for (const entity of document.semantic.entities) {
+    for (const entity of erSemanticOf(document).entities) {
       expect(positionOf(document, entity.id)).toEqual(positionOf(restored, entity.id))
     }
   })
@@ -399,7 +403,7 @@ describe('updatedAt 一致性', () => {
   it('命令更新 metadata.updatedAt（touch 后至少与创建时间同为合法 ISO）', async () => {
     const stack = createCommandStack()
     let document = buildDocument()
-    const entityId = document.semantic.entities[0]?.id as string
+    const entityId = erSemanticOf(document).entities[0]?.id as string
     const before = document.metadata.updatedAt
 
     await new Promise((resolve) => setTimeout(resolve, 5))

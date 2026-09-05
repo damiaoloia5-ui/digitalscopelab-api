@@ -14,6 +14,9 @@ export type {
   AttributeKind,
   ChenLayoutOptions,
   DiagramDocumentV2,
+  DiagramSemantic,
+  ErDocumentV2,
+  GraphDocumentV2,
   ErEntitySemantics,
   ErFieldSemantics,
   ErRelationSemantics,
@@ -25,7 +28,28 @@ export type {
   Participation,
   ViewportState,
 } from './semantics'
+export { erSemanticOf, graphSemanticOf } from './semantics'
 export { migrateDocument, migrateRawDocument, SUPPORTED_INPUT_VERSIONS } from './migrate'
+export * from './graph'
+export * from './graph-schema'
+export * from './graph-validation'
+export {
+  createGraphDocument,
+  nextGraphId,
+  sampleClassDocument,
+  sampleFlowchartDocument,
+  sampleSequenceDocument,
+} from './graph-document'
+export type { CreateGraphDocumentOptions } from './graph-document'
+export {
+  addGraphConnectionCommand,
+  addGraphElementCommand,
+  removeGraphConnectionCommand,
+  removeGraphElementCascadeCommand,
+  updateGraphConnectionDataCommand,
+  updateGraphElementDataCommand,
+  updateGraphSettingsCommand,
+} from './commands-graph'
 export {
   createFieldId,
   createId,

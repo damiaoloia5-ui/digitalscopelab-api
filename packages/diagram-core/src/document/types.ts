@@ -13,7 +13,8 @@
 export const CURRENT_DOCUMENT_VERSION = 2 as const
 
 /** 图类型（开放集合，当前仅 ER） */
-export type DiagramType = 'ER'
+/** v1（Legacy）文档类型——v1 时代只有 ER 一种图 */
+export type LegacyDiagramType = 'ER'
 
 export interface Point {
   x: number
@@ -111,7 +112,7 @@ export type DiagramEdge = ErRelationEdge
 /** v1 历史结构（迁移源；当前文档为 v2，见 semantics.ts） */
 export interface DiagramDocumentLegacy {
   version: 1
-  type: DiagramType
+  type: LegacyDiagramType
   nodes: DiagramNode[]
   edges: DiagramEdge[]
   viewport: DocumentViewport

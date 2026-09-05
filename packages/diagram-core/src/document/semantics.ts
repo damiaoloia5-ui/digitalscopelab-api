@@ -1,5 +1,7 @@
 import type { ErCardinality } from '../sql/er-model'
 
+import type { DiagramType, GraphDiagramType, GraphSemanticModel } from './graph'
+
 /**
  * ER 语义模型（R5 / ADR-010）：一份语义数据，两种 notation 视图（Relational / Chen）。
  *
@@ -65,6 +67,8 @@ export interface ErRelationSemantics {
 export type JunctionPolicy = 'auto' | 'keep-entity' | 'convert-relation'
 
 export interface ErSemanticModel {
+  /** 语义分支判别（v2 早期 ER 文档由解析层注入） */
+  kind: 'er'
   entities: ErEntitySemantics[]
   relations: ErRelationSemantics[]
   /** 关联表策略（auto=保守自动；per-entity 覆盖） */
@@ -113,11 +117,35 @@ export interface DiagramDocumentV2Metadata {
   source: 'sql-import' | 'manual' | 'import' | 'cloud' | 'migration'
 }
 
+/** 语义判别联合：ER（实体/字段/关系）与通用图形（元素/连线） */
+export type DiagramSemantic = ErSemanticModel | GraphSemanticModel
+
 export interface DiagramDocumentV2 {
   version: 2
-  type: 'ER'
-  semantic: ErSemanticModel
+  type: DiagramType
+  semantic: DiagramSemantic
   views: ErViewStates
   settings: DiagramDocumentV2Settings
   metadata: DiagramDocumentV2Metadata
+}
+
+/** ER 图文档（type 收窄 + semantic 收窄） */
+export type ErDocumentV2 = DiagramDocumentV2 & { type: 'ER'; semantic: ErSemanticModel }
+
+/** 通用图形图种文档（类图/时序图/流程图） */
+export type GraphDocumentV2 = DiagramDocumentV2 & {
+  type: GraphDiagramType
+  semantic: GraphSemanticModel
+}
+
+/** 运行时收窄：ER 专用投影/命令在非 ER 文档上立刻失败（可读错误而非静默错乱） */
+export function erSemanticOf(document: DiagramDocumentV2): ErSemanticModel {
+  if (document.semantic.kind === 'er') return document.semantic
+  throw new Error('该操作仅适用于 ER 图文档')
+}
+
+/** 运行时收窄：图形图种专用逻辑入口 */
+export function graphSemanticOf(document: DiagramDocumentV2): GraphSemanticModel {
+  if (document.semantic.kind === 'graph') return document.semantic
+  throw new Error('该操作仅适用于类图/时序图/流程图文档')
 }

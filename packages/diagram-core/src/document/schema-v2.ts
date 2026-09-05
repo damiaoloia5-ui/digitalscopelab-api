@@ -1,6 +1,15 @@
 import { z } from 'zod'
 
-import type { DiagramDocumentV2 } from './semantics'
+import { DIAGRAM_TYPES } from './graph'
+import {
+  CLASS_CONNECTION_KIND_SET,
+  CLASS_ELEMENT_KIND_SET,
+  FLOWCHART_CONNECTION_KIND_SET,
+  FLOWCHART_ELEMENT_KIND_SET,
+  SEQUENCE_CONNECTION_KIND_SET,
+  SEQUENCE_ELEMENT_KIND_SET,
+} from './graph-schema'
+import type { DiagramDocumentV2, ErDocumentV2 } from './semantics'
 import type { DiagramDocumentLegacy as DiagramDocumentV1 } from './types'
 import { CURRENT_DOCUMENT_VERSION, DocumentValidationError } from './types'
 
@@ -33,7 +42,21 @@ const entitySemanticsSchema = z.object({
   weak: z.boolean().default(false),
 })
 
-const relationSemanticsSchema = z.object({
+const graphElementSchema = z.object({
+  id: z.string().min(1),
+  kind: z.string().min(1),
+  data: z.record(z.string(), z.unknown()).default({}),
+})
+
+const graphConnectionSchema = z.object({
+  id: z.string().min(1),
+  kind: z.string().min(1),
+  sourceElementId: z.string().min(1),
+  targetElementId: z.string().min(1),
+  data: z.record(z.string(), z.unknown()).default({}),
+})
+
+const erRelationSemanticsSchema = z.object({
   id: z.string().min(1),
   sourceEntityId: z.string().min(1),
   sourceFieldIds: z.array(z.string().min(1)).min(1),
@@ -54,18 +77,26 @@ const notationViewSchema = z.object({
   viewport: z.object({ x: z.number(), y: z.number(), zoom: z.number().positive().max(10) }),
 })
 
-export const documentV2Schema = z
+const documentV2BaseSchema = z
   .object({
     version: z.literal(2),
-    type: z.literal('ER'),
-    semantic: z.object({
-      entities: z.array(entitySemanticsSchema),
-      relations: z.array(relationSemanticsSchema),
-      junctionPolicy: z.enum(['auto', 'keep-entity', 'convert-relation']).default('auto'),
-      junctionOverrides: z
-        .record(z.string(), z.enum(['auto', 'keep-entity', 'convert-relation']))
-        .default({}),
-    }),
+    type: z.enum(DIAGRAM_TYPES),
+    semantic: z.discriminatedUnion('kind', [
+      z.object({
+        kind: z.literal('er'),
+        entities: z.array(entitySemanticsSchema),
+        relations: z.array(erRelationSemanticsSchema),
+        junctionPolicy: z.enum(['auto', 'keep-entity', 'convert-relation']).default('auto'),
+        junctionOverrides: z
+          .record(z.string(), z.enum(['auto', 'keep-entity', 'convert-relation']))
+          .default({}),
+      }),
+      z.object({
+        kind: z.literal('graph'),
+        elements: z.array(graphElementSchema),
+        connections: z.array(graphConnectionSchema),
+      }),
+    ]),
     views: z.object({
       relational: notationViewSchema,
       chen: notationViewSchema,
@@ -89,10 +120,25 @@ export const documentV2Schema = z
     }),
   })
   .superRefine((value, ctx) => {
+    if (value.type !== 'ER') {
+      validateGraphSemanticInContext(value.type, value.semantic, ctx)
+      return
+    }
+
+    const semantic = value.semantic
+    if (semantic.kind !== 'er') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['semantic', 'kind'],
+        message: "图种 ER 的 semantic.kind 必须是 'er'",
+      })
+      return
+    }
+
     const entityIds = new Set<string>()
     const fieldIdsByEntity = new Map<string, Set<string>>()
 
-    for (const entity of value.semantic.entities) {
+    for (const entity of semantic.entities) {
       if (entityIds.has(entity.id)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -115,7 +161,7 @@ export const documentV2Schema = z
       fieldIdsByEntity.set(entity.id, fieldIds)
     }
 
-    for (const relation of value.semantic.relations) {
+    for (const relation of semantic.relations) {
       for (const [roleName, entityId, fieldIds] of [
         ['source', relation.sourceEntityId, relation.sourceFieldIds],
         ['target', relation.targetEntityId, relation.targetFieldIds],
@@ -149,7 +195,107 @@ export const documentV2Schema = z
     }
   })
 
+/** v2 早期（R5–R10）ER 文档的 semantic 没有 kind 判别字段——解析前注入，保证既有草稿/云端数据可原样加载 */
+function normalizeLegacyV2Semantic(raw: unknown): unknown {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return raw
+  const record = raw as Record<string, unknown>
+  if (record.type !== 'ER') return raw
+  const semantic = record.semantic
+  if (semantic === null || typeof semantic !== 'object' || Array.isArray(semantic)) return raw
+  if ('kind' in semantic) return raw
+  return { ...record, semantic: { kind: 'er', ...semantic } }
+}
+
+export const documentV2Schema = z.preprocess(normalizeLegacyV2Semantic, documentV2BaseSchema)
+
 export type DocumentV2Input = z.infer<typeof documentV2Schema>
+
+/** 图种分支校验：kind 白名单 + 元素/连线 id 唯一 + 引用存在 */
+function validateGraphSemanticInContext(
+  diagramType: 'UML_CLASS' | 'UML_SEQUENCE' | 'FLOWCHART',
+  semanticRaw: unknown,
+  ctx: z.RefinementCtx,
+): void {
+  const semantic = semanticRaw as {
+    kind?: string
+    elements?: Array<{ id: string; kind: string; data: { name?: unknown } }>
+    connections?: Array<{
+      id: string
+      kind: string
+      sourceElementId: string
+      targetElementId: string
+    }>
+  }
+
+  if (semantic.kind !== 'graph') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['semantic', 'kind'],
+      message: `图种 ${diagramType} 的 semantic.kind 必须是 graph`,
+    })
+    return
+  }
+
+  const kindSet =
+    diagramType === 'UML_CLASS'
+      ? CLASS_ELEMENT_KIND_SET
+      : diagramType === 'UML_SEQUENCE'
+        ? SEQUENCE_ELEMENT_KIND_SET
+        : FLOWCHART_ELEMENT_KIND_SET
+  const connectionKindSet =
+    diagramType === 'UML_CLASS'
+      ? CLASS_CONNECTION_KIND_SET
+      : diagramType === 'UML_SEQUENCE'
+        ? SEQUENCE_CONNECTION_KIND_SET
+        : FLOWCHART_CONNECTION_KIND_SET
+
+  const elementIds = new Set<string>()
+  semantic.elements?.forEach((element, index) => {
+    if (elementIds.has(element.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['semantic', 'elements'],
+        message: `元素 id 重复：${element.id}`,
+      })
+      return
+    }
+    elementIds.add(element.id)
+    if (!kindSet.has(element.kind)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['semantic', 'elements', index],
+        message: `图种 ${diagramType} 不支持元素类型：${element.kind}`,
+      })
+    }
+    if (typeof element.data?.name !== 'string' || element.data.name.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['semantic', 'elements', index],
+        message: '元素名称不能为空',
+      })
+    }
+  })
+
+  semantic.connections?.forEach((connection, index) => {
+    if (!connectionKindSet.has(connection.kind)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['semantic', 'connections', index],
+        message: `图种 ${diagramType} 不支持连线类型：${connection.kind}`,
+      })
+    }
+    if (
+      !elementIds.has(connection.sourceElementId) ||
+      !elementIds.has(connection.targetElementId)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['semantic', 'connections', index],
+        message: `连线 ${connection.id} 引用了不存在的元素`,
+      })
+    }
+  })
+}
 
 export function safeParseDocumentV2(
   raw: unknown,
@@ -184,7 +330,7 @@ export function parseDocumentV2(raw: unknown): DiagramDocumentV2 {
  * - v1 节点坐标/视口 → views.relational；Chen 视图坐标为空（首次打开时自动布局）；
  * - 字段冗余 foreignKey（targetTable/targetColumn）在 v2 中由关系推导，迁移时丢弃显示用副本。
  */
-export function migrateV1ToV2(v1: DiagramDocumentV1): DiagramDocumentV2 {
+export function migrateV1ToV2(v1: DiagramDocumentV1): ErDocumentV2 {
   const entityIds = new Map<string, string>() // v1 node id → 保留同 id
   const fieldIds = new Map<string, string>() // `${nodeId}:${fieldId}` → field id（保留原 fieldId）
 
@@ -242,7 +388,7 @@ export function migrateV1ToV2(v1: DiagramDocumentV1): DiagramDocumentV2 {
   return {
     version: 2,
     type: 'ER',
-    semantic: { entities, relations, junctionPolicy: 'auto', junctionOverrides: {} },
+    semantic: { kind: 'er', entities, relations, junctionPolicy: 'auto', junctionOverrides: {} },
     views: {
       relational: { positions: relationalPositions, viewport: { ...v1.viewport } },
       chen: { positions: {}, viewport: { x: 0, y: 0, zoom: 1 } },

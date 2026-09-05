@@ -1,4 +1,5 @@
-import type { DiagramDocumentV2, ErRelationSemantics } from './semantics'
+import { erSemanticOf } from './semantics'
+import type { DiagramDocumentV2, ErRelationSemantics, ErSemanticModel } from './semantics'
 import type { DiagramDocumentLegacy } from './types'
 
 /**
@@ -21,8 +22,9 @@ export function positionOf(
 
 /** 生成 v1 形状投影（节点坐标取自 relational 视图；字段外键指向由关系推导） */
 export function projectRelational(document: DiagramDocumentV2): RelationalProjection {
+  const semantic = erSemanticOf(document)
   const fkByField = new Map<string, { targetNodeId: string; targetFieldId: string }>()
-  for (const relation of document.semantic.relations) {
+  for (const relation of semantic.relations) {
     if (relation.sourceFieldIds.length === 1 && relation.targetFieldIds.length === 1) {
       fkByField.set(relation.sourceFieldIds[0] as string, {
         targetNodeId: relation.targetEntityId,
@@ -31,7 +33,7 @@ export function projectRelational(document: DiagramDocumentV2): RelationalProjec
     }
   }
 
-  const nodes = document.semantic.entities.map((entity) => ({
+  const nodes = semantic.entities.map((entity) => ({
     id: entity.id,
     kind: 'er-entity' as const,
     position: positionOf(document, entity.id),
@@ -51,8 +53,8 @@ export function projectRelational(document: DiagramDocumentV2): RelationalProjec
         ...(fkByField.has(field.id)
           ? {
               foreignKey: {
-                targetTable: entityNameOf(document, fkByField.get(field.id)?.targetNodeId ?? ''),
-                targetColumn: fieldNameOf(document, fkByField.get(field.id)?.targetFieldId ?? ''),
+                targetTable: entityNameOf(semantic, fkByField.get(field.id)?.targetNodeId ?? ''),
+                targetColumn: fieldNameOf(semantic, fkByField.get(field.id)?.targetFieldId ?? ''),
                 targetNodeId: fkByField.get(field.id)?.targetNodeId,
                 targetFieldId: fkByField.get(field.id)?.targetFieldId,
               },
@@ -62,7 +64,7 @@ export function projectRelational(document: DiagramDocumentV2): RelationalProjec
     },
   }))
 
-  const edges = document.semantic.relations.map((relation) => ({
+  const edges = semantic.relations.map((relation) => ({
     id: relation.id,
     kind: 'er-relation' as const,
     source: { nodeId: relation.sourceEntityId, fieldIds: relation.sourceFieldIds },
@@ -75,12 +77,12 @@ export function projectRelational(document: DiagramDocumentV2): RelationalProjec
   return { nodes, edges }
 }
 
-function entityNameOf(document: DiagramDocumentV2, entityId: string): string {
-  return document.semantic.entities.find((entity) => entity.id === entityId)?.name ?? ''
+function entityNameOf(semantic: ErSemanticModel, entityId: string): string {
+  return semantic.entities.find((entity) => entity.id === entityId)?.name ?? ''
 }
 
-function fieldNameOf(document: DiagramDocumentV2, fieldId: string): string {
-  for (const entity of document.semantic.entities) {
+function fieldNameOf(semantic: ErSemanticModel, fieldId: string): string {
+  for (const entity of semantic.entities) {
     const field = entity.fields.find((candidate) => candidate.id === fieldId)
     if (field !== undefined) return field.name
   }
@@ -101,7 +103,7 @@ export function projectRelationalDocument(
     settings: { direction: document.settings.direction, snapToGrid: document.settings.snapToGrid },
     metadata: { ...document.metadata },
     relationSemantics: new Map(
-      document.semantic.relations.map((relation) => [relation.id, relation]),
+      erSemanticOf(document).relations.map((relation) => [relation.id, relation]),
     ),
   }
 }

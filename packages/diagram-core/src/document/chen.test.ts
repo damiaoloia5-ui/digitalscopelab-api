@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { erSemanticOf } from './semantics'
 
 import { parseSqlToErModel } from '../sql'
 
@@ -95,7 +96,7 @@ describe('关联表折叠（Student–Course M:N）', () => {
     const kept: typeof document = {
       ...document,
       semantic: {
-        ...document.semantic,
+        ...erSemanticOf(document),
         junctionPolicy: 'keep-entity',
       },
     }
@@ -161,7 +162,7 @@ describe('关系语义编辑联动', () => {
         FOREIGN KEY (person_id) REFERENCES person (id)
       );
     `)
-    const relation = document.semantic.relations[0]
+    const relation = erSemanticOf(document).relations[0]
     if (relation === undefined) throw new Error('fixture')
 
     document = stack.execute(

@@ -1,3 +1,4 @@
+import { erSemanticOf } from './semantics'
 import type {
   DiagramDocumentV2,
   ErEntitySemantics,
@@ -81,7 +82,7 @@ function cardinalityLabelFor(relation: ErRelationSemantics, side: 'source' | 'ta
 }
 
 export function projectChen(document: DiagramDocumentV2): ChenGraph {
-  const semantic = document.semantic
+  const semantic = erSemanticOf(document)
   const entities: ChenEntity[] = []
   const relationships: ChenRelationship[] = []
   const attributes: ChenAttribute[] = []
@@ -256,8 +257,12 @@ function fieldToChenAttribute(
 }
 
 function defaultRelationName(document: DiagramDocumentV2, relation: ErRelationSemantics): string {
-  const source = document.semantic.entities.find((entity) => entity.id === relation.sourceEntityId)
-  const target = document.semantic.entities.find((entity) => entity.id === relation.targetEntityId)
+  const source = erSemanticOf(document).entities.find(
+    (entity) => entity.id === relation.sourceEntityId,
+  )
+  const target = erSemanticOf(document).entities.find(
+    (entity) => entity.id === relation.targetEntityId,
+  )
   if (source === undefined || target === undefined) return '关联'
   return `${source.name}→${target.name}`
 }
@@ -280,7 +285,7 @@ export function junctionDecisions(document: DiagramDocumentV2): Array<{
 }> {
   const graph = projectChen(document)
   const foldedIds = foldedJunctionEntityIds(graph)
-  return document.semantic.entities.map((entity) => ({
+  return erSemanticOf(document).entities.map((entity) => ({
     entityId: entity.id,
     entityName: entity.name,
     folded: foldedIds.has(entity.id),

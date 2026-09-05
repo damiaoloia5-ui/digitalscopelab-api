@@ -1,3 +1,4 @@
+import { erSemanticOf } from './semantics'
 import type {
   DiagramDocumentV2,
   ErEntitySemantics,
@@ -82,8 +83,8 @@ function mapEntity(
   return {
     ...document,
     semantic: {
-      ...document.semantic,
-      entities: document.semantic.entities.map((entity) =>
+      ...erSemanticOf(document),
+      entities: erSemanticOf(document).entities.map((entity) =>
         entity.id === entityId ? update(entity) : entity,
       ),
     },
@@ -98,8 +99,8 @@ function mapRelation(
   return {
     ...document,
     semantic: {
-      ...document.semantic,
-      relations: document.semantic.relations.map((relation) =>
+      ...erSemanticOf(document),
+      relations: erSemanticOf(document).relations.map((relation) =>
         relation.id === relationId ? update(relation) : relation,
       ),
     },
@@ -213,7 +214,10 @@ export function addEntityCommand(
         setPositions(
           {
             ...document,
-            semantic: { ...document.semantic, entities: [...document.semantic.entities, entity] },
+            semantic: {
+              ...erSemanticOf(document),
+              entities: [...erSemanticOf(document).entities, entity],
+            },
           },
           notation,
           { ...document.views[notation].positions, [entity.id]: position },
@@ -223,8 +227,8 @@ export function addEntityCommand(
       touch({
         ...document,
         semantic: {
-          ...document.semantic,
-          entities: document.semantic.entities.filter((item) => item.id !== entity.id),
+          ...erSemanticOf(document),
+          entities: erSemanticOf(document).entities.filter((item) => item.id !== entity.id),
         },
         views: {
           ...document.views,
@@ -244,16 +248,16 @@ export function removeEntityCommand(entityId: string): DiagramCommand {
   return {
     label: '删除实体',
     apply: (document) => {
-      const relations = document.semantic.relations.filter(
+      const relations = erSemanticOf(document).relations.filter(
         (relation) => relation.sourceEntityId === entityId || relation.targetEntityId === entityId,
       )
       const relationIds = new Set(relations.map((relation) => relation.id))
       return touch({
         ...document,
         semantic: {
-          ...document.semantic,
-          entities: document.semantic.entities.filter((entity) => entity.id !== entityId),
-          relations: document.semantic.relations.filter(
+          ...erSemanticOf(document),
+          entities: erSemanticOf(document).entities.filter((entity) => entity.id !== entityId),
+          relations: erSemanticOf(document).relations.filter(
             (relation) => !relationIds.has(relation.id),
           ),
         },
@@ -279,9 +283,9 @@ export function removeEntitySnapshotCommand(
       touch({
         ...document,
         semantic: {
-          ...document.semantic,
-          entities: document.semantic.entities.filter((item) => item.id !== entity.id),
-          relations: document.semantic.relations.filter(
+          ...erSemanticOf(document),
+          entities: erSemanticOf(document).entities.filter((item) => item.id !== entity.id),
+          relations: erSemanticOf(document).relations.filter(
             (relation) =>
               !relationIds.has(relation.id) &&
               relation.sourceEntityId !== entity.id &&
@@ -293,10 +297,10 @@ export function removeEntitySnapshotCommand(
       touch({
         ...document,
         semantic: {
-          ...document.semantic,
-          entities: [...document.semantic.entities, entity],
+          ...erSemanticOf(document),
+          entities: [...erSemanticOf(document).entities, entity],
           relations: [
-            ...document.semantic.relations.filter((relation) => !relationIds.has(relation.id)),
+            ...erSemanticOf(document).relations.filter((relation) => !relationIds.has(relation.id)),
             ...relations,
           ],
         },
@@ -354,7 +358,7 @@ export function createRemoveFieldCascadeCommand(
   entityId: string,
   fieldId: string,
 ): DiagramCommand {
-  const entity = document.semantic.entities.find((item) => item.id === entityId)
+  const entity = erSemanticOf(document).entities.find((item) => item.id === entityId)
   const field = entity?.fields.find((item) => item.id === fieldId)
   if (entity === undefined || field === undefined) {
     throw new Error(`字段不存在：${entityId}/${fieldId}`)
@@ -364,7 +368,7 @@ export function createRemoveFieldCascadeCommand(
   }
 
   const entitySnapshot: ErEntitySemantics = JSON.parse(JSON.stringify(entity))
-  const affectedRelations = document.semantic.relations.filter((relation) => {
+  const affectedRelations = erSemanticOf(document).relations.filter((relation) => {
     if (relation.sourceEntityId !== entityId && relation.targetEntityId !== entityId) return false
     const sourceHit =
       relation.sourceEntityId === entityId && relation.sourceFieldIds.includes(fieldId)
@@ -380,8 +384,8 @@ export function createRemoveFieldCascadeCommand(
   return {
     label: '删除字段（级联）',
     apply: (current) => {
-      const nextRelations = current.semantic.relations
-        .filter((relation) => !relationIds.has(relation.id))
+      const nextRelations = erSemanticOf(current)
+        .relations.filter((relation) => !relationIds.has(relation.id))
         .map((relation) => {
           let next = relation
           if (relation.sourceEntityId === entityId && relation.sourceFieldIds.includes(fieldId)) {
@@ -411,8 +415,8 @@ export function createRemoveFieldCascadeCommand(
       return touch({
         ...current,
         semantic: {
-          ...current.semantic,
-          entities: current.semantic.entities.map((item) =>
+          ...erSemanticOf(current),
+          entities: erSemanticOf(current).entities.map((item) =>
             item.id === entityId
               ? { ...item, fields: item.fields.filter((candidate) => candidate.id !== fieldId) }
               : item,
@@ -425,12 +429,12 @@ export function createRemoveFieldCascadeCommand(
       touch({
         ...current,
         semantic: {
-          ...current.semantic,
-          entities: current.semantic.entities.map((item) =>
+          ...erSemanticOf(current),
+          entities: erSemanticOf(current).entities.map((item) =>
             item.id === entityId ? entitySnapshot : item,
           ),
           relations: [
-            ...current.semantic.relations.filter((relation) => !relationIds.has(relation.id)),
+            ...erSemanticOf(current).relations.filter((relation) => !relationIds.has(relation.id)),
             ...relationSnapshots,
           ],
         },
@@ -478,14 +482,17 @@ export function addRelationCommand(relation: ErRelationSemantics): DiagramComman
     apply: (document) =>
       touch({
         ...document,
-        semantic: { ...document.semantic, relations: [...document.semantic.relations, relation] },
+        semantic: {
+          ...erSemanticOf(document),
+          relations: [...erSemanticOf(document).relations, relation],
+        },
       }),
     revert: (document) =>
       touch({
         ...document,
         semantic: {
-          ...document.semantic,
-          relations: document.semantic.relations.filter((item) => item.id !== relation.id),
+          ...erSemanticOf(document),
+          relations: erSemanticOf(document).relations.filter((item) => item.id !== relation.id),
         },
       }),
   }
@@ -498,14 +505,17 @@ export function removeRelationCommand(relation: ErRelationSemantics): DiagramCom
       touch({
         ...document,
         semantic: {
-          ...document.semantic,
-          relations: document.semantic.relations.filter((item) => item.id !== relation.id),
+          ...erSemanticOf(document),
+          relations: erSemanticOf(document).relations.filter((item) => item.id !== relation.id),
         },
       }),
     revert: (document) =>
       touch({
         ...document,
-        semantic: { ...document.semantic, relations: [...document.semantic.relations, relation] },
+        semantic: {
+          ...erSemanticOf(document),
+          relations: [...erSemanticOf(document).relations, relation],
+        },
       }),
   }
 }

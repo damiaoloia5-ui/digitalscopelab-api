@@ -1,7 +1,7 @@
 import type { ErModel } from '../sql/er-model'
 
 import { migrateV1ToV2 } from './schema-v2'
-import type { DiagramDocumentV2 } from './semantics'
+import type { ErDocumentV2 } from './semantics'
 import type {
   DiagramDocumentLegacy,
   ErEntityNode,
@@ -186,10 +186,7 @@ export function erModelToDocumentLegacy(
 /* ---------------- v2 主入口（R5） ---------------- */
 
 /** ER 模型 → DiagramDocument v2（semantic + 关系网格初始位 + 空 Chen 视图） */
-export function erModelToDocument(
-  model: ErModel,
-  options: ToDocumentOptions = {},
-): DiagramDocumentV2 {
+export function erModelToDocument(model: ErModel, options: ToDocumentOptions = {}): ErDocumentV2 {
   const legacy = erModelToDocumentLegacy(model, options)
   return migrateV1ToV2(legacy)
 }

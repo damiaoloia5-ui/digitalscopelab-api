@@ -7,6 +7,7 @@ import { parseLegacyDocument as parseDocumentV1, serializeDocument } from './sch
 import { migrateDocument, migrateRawDocument, SUPPORTED_INPUT_VERSIONS } from './migrate'
 import { migrateV1ToV2, parseDocumentV2, safeParseDocumentV2 } from './schema-v2'
 import type { DiagramDocumentV2 } from './semantics'
+import { erSemanticOf } from './semantics'
 
 const SQL = `
   CREATE TABLE dept (id BIGINT PRIMARY KEY, name VARCHAR(50) NOT NULL);
@@ -28,10 +29,10 @@ describe('migrateV1ToV2', () => {
     const v2 = migrateV1ToV2(v1)
 
     expect(v2.version).toBe(2)
-    expect(v2.semantic.entities.map((entity) => entity.name)).toEqual(['dept', 'emp'])
-    expect(v2.semantic.entities[0]?.fields[0]?.id).toBe(v1.nodes[0]?.data.fields[0]?.id)
-    expect(v2.semantic.relations).toHaveLength(1)
-    expect(v2.semantic.relations[0]).toMatchObject({
+    expect(erSemanticOf(v2).entities.map((entity) => entity.name)).toEqual(['dept', 'emp'])
+    expect(erSemanticOf(v2).entities[0]?.fields[0]?.id).toBe(v1.nodes[0]?.data.fields[0]?.id)
+    expect(erSemanticOf(v2).relations).toHaveLength(1)
+    expect(erSemanticOf(v2).relations[0]).toMatchObject({
       sourceEntityId: 'entity-emp',
       targetEntityId: 'entity-dept',
       cardinality: '1:N',
@@ -69,7 +70,7 @@ describe('migrateRawDocument / migrateDocument', () => {
 
   it('migrateDocument 直接返回校验后的 v2 文档', () => {
     const v2 = migrateDocument(JSON.parse(serializeDocument(buildV1())))
-    expect(v2.semantic.entities.length).toBe(2)
+    expect(erSemanticOf(v2).entities.length).toBe(2)
   })
 
   it('v2 输入恒等（无重复迁移）', () => {
@@ -88,7 +89,7 @@ describe('schema-v2 校验', () => {
   it('跨集合引用违规被拒绝', () => {
     const v2 = migrateV1ToV2(buildV1())
     const broken: DiagramDocumentV2 = JSON.parse(JSON.stringify(v2))
-    broken.semantic.relations[0]!.sourceEntityId = 'missing-entity'
+    erSemanticOf(broken).relations[0]!.sourceEntityId = 'missing-entity'
     const result = safeParseDocumentV2(broken)
     expect(result.ok).toBe(false)
   })
@@ -96,7 +97,10 @@ describe('schema-v2 校验', () => {
   it('复合关系两端字段数不匹配被拒绝', () => {
     const v2 = migrateV1ToV2(buildV1())
     const broken: DiagramDocumentV2 = JSON.parse(JSON.stringify(v2))
-    broken.semantic.relations[0]!.sourceFieldIds = ['entity-emp--f-id', 'entity-emp--f-dept_id']
+    erSemanticOf(broken).relations[0]!.sourceFieldIds = [
+      'entity-emp--f-id',
+      'entity-emp--f-dept_id',
+    ]
     const result = safeParseDocumentV2(broken)
     expect(result.ok).toBe(false)
   })

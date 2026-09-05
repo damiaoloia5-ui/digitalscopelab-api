@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { erSemanticOf } from './semantics'
 
 import { parseSqlToErModel } from '../sql'
 
@@ -34,17 +35,17 @@ describe('erModelToDocument（v2 主入口）', () => {
   })
 
   it('语义实体与字段完整、id 唯一稳定', () => {
-    expect(document.semantic.entities.map((entity) => entity.name)).toEqual(['dept', 'emp'])
-    const ids = document.semantic.entities.map((entity) => entity.id)
+    expect(erSemanticOf(document).entities.map((entity) => entity.name)).toEqual(['dept', 'emp'])
+    const ids = erSemanticOf(document).entities.map((entity) => entity.id)
     expect(new Set(ids).size).toBe(ids.length)
 
-    const emp = document.semantic.entities[1]
+    const emp = erSemanticOf(document).entities[1]
     const deptIdField = emp?.fields.find((field) => field.name === 'dept_id')
     expect(deptIdField?.id).toBe('entity-emp--f-dept_id')
   })
 
   it('关系语义来自 SQL 推断（cardinality/participation/inferred）', () => {
-    const relation = document.semantic.relations[0]
+    const relation = erSemanticOf(document).relations[0]
     expect(relation).toMatchObject({
       sourceEntityId: 'entity-emp',
       sourceFieldIds: ['entity-emp--f-dept_id'],
@@ -67,7 +68,7 @@ describe('erModelToDocument（v2 主入口）', () => {
         `CREATE TABLE emp (id BIGINT PRIMARY KEY, manager_id BIGINT, FOREIGN KEY (manager_id) REFERENCES emp (id))`,
       ).model,
     )
-    const relation = doc2.semantic.relations[0]
+    const relation = erSemanticOf(doc2).relations[0]
     expect(relation?.sourceEntityId).toBe(relation?.targetEntityId)
     expect(() => parseDocumentV2(doc2)).not.toThrow()
   })

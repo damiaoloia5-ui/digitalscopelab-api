@@ -1,0 +1,158 @@
+import type { GraphConnection, GraphElement } from './graph'
+import {
+  CLASS_CONNECTION_KINDS,
+  CLASS_ELEMENT_KINDS,
+  DIAGRAM_TYPES,
+  FLOWCHART_CONNECTION_KINDS,
+  FLOWCHART_ELEMENT_KINDS,
+  SEQUENCE_CONNECTION_KINDS,
+  SEQUENCE_ELEMENT_KINDS,
+} from './graph'
+
+/**
+ * 三种新图种的文档构造器（空白 / 示例）与 Schema 严格校验。
+ * Schema-v2 在 discriminated union 层按 type 选择 semantic 结构，
+ * 这里提供每图种最终形状的最小重复构造器。
+ */
+
+export const CLASS_ELEMENT_KIND_SET = new Set<string>(CLASS_ELEMENT_KINDS)
+export const CLASS_CONNECTION_KIND_SET = new Set<string>(CLASS_CONNECTION_KINDS)
+export const SEQUENCE_ELEMENT_KIND_SET = new Set<string>(SEQUENCE_ELEMENT_KINDS)
+export const SEQUENCE_CONNECTION_KIND_SET = new Set<string>(SEQUENCE_CONNECTION_KINDS)
+export const FLOWCHART_ELEMENT_KIND_SET = new Set<string>(FLOWCHART_ELEMENT_KINDS)
+export const FLOWCHART_CONNECTION_KIND_SET = new Set<string>(FLOWCHART_CONNECTION_KINDS)
+
+export interface GraphDocumentIssue {
+  path: string
+  message: string
+}
+
+export type GraphParseResult =
+  | { ok: true; elements: GraphElement[]; connections: GraphConnection[] }
+  | { ok: false; issues: GraphDocumentIssue[] }
+
+export function parseGraphDocument(
+  type: GraphDiagramTypeLike,
+  rawSemantic: unknown,
+): GraphParseResult {
+  const issues: GraphDocumentIssue[] = []
+  if (!DIAGRAM_TYPES.includes(type as never)) {
+    return { ok: false, issues: [{ path: 'type', message: `未知图种：${String(type)}` }] }
+  }
+
+  const raw = (rawSemantic ?? {}) as { elements?: unknown[]; connections?: unknown[] }
+  const elements = raw.elements
+  const connections = raw.connections
+
+  if (!Array.isArray(elements)) {
+    return { ok: false, issues: [{ path: 'semantic.elements', message: 'elements 必须是数组' }] }
+  }
+  if (!Array.isArray(connections)) {
+    return {
+      ok: false,
+      issues: [{ path: 'semantic.connections', message: 'connections 必须是数组' }],
+    }
+  }
+
+  const elementIds = new Set<string>()
+  const parsedElements: GraphElement[] = []
+
+  ;(elements ?? []).forEach((rawElement, index) => {
+    const element = rawElement as { id?: unknown; kind?: unknown; data?: { name?: unknown } } | null
+    if (typeof element?.id !== 'string' || element.id.length === 0) {
+      issues.push({ path: `semantic.elements[${index}]`, message: '元素缺少有效 id' })
+      return
+    }
+    if (elementIds.has(element.id)) {
+      issues.push({ path: `semantic.elements[${index}]`, message: `元素 id 重复：${element.id}` })
+      return
+    }
+    const kind = element.kind
+    if (typeof kind !== 'string' || !kindSetFor(type).has(kind)) {
+      issues.push({
+        path: `semantic.elements[${index}]`,
+        message: `图种 ${type} 不支持元素类型：${String(kind)}`,
+      })
+      return
+    }
+    const name = (element as { data?: { name?: unknown } }).data?.name
+    if (typeof name !== 'string' || name.length === 0) {
+      issues.push({ path: `semantic.elements[${index}]`, message: '元素名称不能为空' })
+      return
+    }
+    elementIds.add(element.id as string)
+    parsedElements.push({
+      id: element.id as string,
+      kind: kind as string,
+      data: (element as { data?: Record<string, unknown> }).data ?? {},
+    })
+  })
+
+  ;(connections ?? []).forEach((rawConnection, index) => {
+    const connection = rawConnection as {
+      id?: unknown
+      kind?: unknown
+      sourceElementId?: unknown
+      targetElementId?: unknown
+      data?: Record<string, unknown>
+    } | null
+    if (typeof connection?.id !== 'string' || connection.id.length === 0) {
+      issues.push({ path: `semantic.connections[${index}]`, message: '连线缺少有效 id' })
+      return
+    }
+    const kind = connection.kind
+    if (typeof kind !== 'string' || !connectionKindSetFor(type).has(kind)) {
+      issues.push({
+        path: `semantic.connections[${index}]`,
+        message: `图种 ${type} 不支持连线类型：${String(kind)}`,
+      })
+      return
+    }
+    const source = connection.sourceElementId
+    const target = connection.targetElementId
+    if (typeof source !== 'string' || !elementIds.has(source)) {
+      issues.push({ path: `semantic.connections[${index}]`, message: '连线起点引用了不存在的元素' })
+      return
+    }
+    if (typeof target !== 'string' || !elementIds.has(target)) {
+      issues.push({ path: `semantic.connections[${index}]`, message: '连线终点引用了不存在的元素' })
+      return
+    }
+  })
+
+  if (issues.length > 0) return { ok: false, issues }
+  return {
+    ok: true,
+    elements: parsedElements,
+    connections: (connections ?? []).map((rawConnection) => {
+      const connection = rawConnection as {
+        id: string
+        kind: string
+        sourceElementId: string
+        targetElementId: string
+        data?: Record<string, unknown>
+      }
+      return {
+        id: connection.id,
+        kind: connection.kind,
+        sourceElementId: connection.sourceElementId,
+        targetElementId: connection.targetElementId,
+        data: connection.data ?? {},
+      }
+    }),
+  }
+}
+
+type GraphDiagramTypeLike = (typeof DIAGRAM_TYPES)[number]
+
+function kindSetFor(type: string): Set<string> {
+  if (type === 'UML_CLASS') return CLASS_ELEMENT_KIND_SET
+  if (type === 'UML_SEQUENCE') return SEQUENCE_ELEMENT_KIND_SET
+  return FLOWCHART_ELEMENT_KIND_SET
+}
+
+function connectionKindSetFor(type: string): Set<string> {
+  if (type === 'UML_CLASS') return CLASS_CONNECTION_KIND_SET
+  if (type === 'UML_SEQUENCE') return SEQUENCE_CONNECTION_KIND_SET
+  return FLOWCHART_CONNECTION_KIND_SET
+}
