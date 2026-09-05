@@ -145,7 +145,77 @@ describe('总览与用户管理', () => {
   })
 })
 
+describe('管理员自我保护', () => {
+  it('管理员封禁自己被拒绝（400，自封禁检查优先）', async () => {
+    const adminCookie = await loginAdmin('13833331001')
+    const me = await request(app).get('/api/v1/auth/me').set('Cookie', adminCookie)
+    const response = await request(app)
+      .patch(`/api/v1/admin/users/${me.body.data.user.id}/status`)
+      .set('Cookie', adminCookie)
+      .send({ status: 'BANNED' })
+    expect(response.status).toBe(400)
+    expect(response.body.error.message).toContain('不能封禁自己')
+  })
+
+  it('存在另一位管理员时可以封禁对方（最后活跃管理员保护不误伤）', async () => {
+    const first = await loginAdmin('13833331002')
+    const second = await loginAdmin('13833331003')
+    const meFirst = await request(app).get('/api/v1/auth/me').set('Cookie', first)
+    const response = await request(app)
+      .patch(`/api/v1/admin/users/${meFirst.body.data.user.id}/status`)
+      .set('Cookie', second)
+      .send({ status: 'BANNED' })
+    expect(response.status).toBe(200)
+  })
+})
+
+describe('响应安全头', () => {
+  it('admin 接口返回 Cache-Control: no-store', async () => {
+    const cookie = await loginAdmin('13833331200')
+    const response = await request(app).get('/api/v1/admin/overview').set('Cookie', cookie)
+    expect(response.headers['cache-control']).toBe('no-store')
+  })
+})
+
 describe('站点配置与系统状态', () => {
+  it('非白名单配置键被拒绝（400）', async () => {
+    const cookie = await loginAdmin('13833331100')
+    const response = await request(app)
+      .put('/api/v1/admin/config')
+      .set('Cookie', cookie)
+      .send({ evilKey: 'value' })
+    expect(response.status).toBe(400)
+    expect(response.body.error.message).toContain('不支持的配置键')
+  })
+
+  it('maintenanceMode 只接受 true/false', async () => {
+    const cookie = await loginAdmin('13833331101')
+    const response = await request(app)
+      .put('/api/v1/admin/config')
+      .set('Cookie', cookie)
+      .send({ maintenanceMode: 'yes' })
+    expect(response.status).toBe(400)
+  })
+
+  it('维护模式变更即时生效（缓存主动失效）', async () => {
+    const cookie = await loginAdmin('13833331102')
+    const put = await request(app)
+      .put('/api/v1/admin/config')
+      .set('Cookie', cookie)
+      .send({ maintenanceMode: 'true' })
+    expect(put.status).toBe(200)
+
+    // 立即请求业务端点 → 503（不等 30s）
+    const blocked = await request(app).get('/api/v1')
+    expect(blocked.status).toBe(503)
+
+    await request(app)
+      .put('/api/v1/admin/config')
+      .set('Cookie', cookie)
+      .send({ maintenanceMode: 'false' })
+    expect((await request(app).get('/api/v1')).status).toBe(200)
+  })
+
   it('配置写入读取 + 审计；系统状态含内存与 DB', async () => {
     const cookie = await loginAdmin('13833330005')
 

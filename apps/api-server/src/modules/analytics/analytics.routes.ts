@@ -3,6 +3,7 @@ import { z } from 'zod'
 
 import { sendSuccess } from '../../lib/response'
 import { prisma } from '../../lib/prisma'
+import { optionalAuth } from '../../middleware/auth'
 import { validate } from '../../middleware/validate'
 
 /**
@@ -25,8 +26,42 @@ export const ANALYTICS_EVENT_TYPES = [
   'login_success',
 ] as const
 
+/** 事件级 props 白名单：禁止客户端提交任意键值（PII/SQL 原文防泄漏） */
+const EVENT_PROP_WHITELIST: Record<(typeof ANALYTICS_EVENT_TYPES)[number], readonly string[]> = {
+  page_view: ['page'],
+  parse_success: ['entities', 'relations', 'durationMs'],
+  parse_failure: ['issues'],
+  diagram_generated: ['entities', 'relations'],
+  export_png: [],
+  export_svg: [],
+  export_json: [],
+  save_cloud: ['mode'],
+  login_success: ['method'],
+}
+
 const MAX_PROPS_CHARS = 500
 const MAX_BATCH = 20
+
+function sanitizeProps(
+  type: (typeof ANALYTICS_EVENT_TYPES)[number],
+  props?: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  if (props === undefined) return undefined
+  const allowed = EVENT_PROP_WHITELIST[type]
+  const output: Record<string, unknown> = {}
+  for (const key of allowed) {
+    const value = props[key]
+    if (value === undefined) continue
+    if (typeof value === 'string') {
+      output[key] = value.length > 64 ? value.slice(0, 64) : value
+    } else if (typeof value === 'number') {
+      output[key] = Number.isFinite(value) ? value : 0
+    } else if (typeof value === 'boolean') {
+      output[key] = value
+    }
+  }
+  return Object.keys(output).length > 0 ? output : undefined
+}
 
 const eventSchema = z.object({
   type: z.enum(ANALYTICS_EVENT_TYPES),
@@ -39,59 +74,73 @@ const batchSchema = z.object({ events: z.array(eventSchema).min(1).max(MAX_BATCH
 
 export const analyticsRouter = Router()
 
-analyticsRouter.post('/events', validate({ body: batchSchema }), async (req, res, next) => {
-  try {
-    const { events } = req.validated?.body as {
-      events: Array<{ type: string; props?: Record<string, unknown>; visitorId?: string }>
+analyticsRouter.post(
+  '/events',
+  optionalAuth(),
+  validate({ body: batchSchema }),
+  async (req, res, next) => {
+    try {
+      const { events } = req.validated?.body as {
+        events: Array<{
+          type: (typeof ANALYTICS_EVENT_TYPES)[number]
+          props?: Record<string, unknown>
+          visitorId?: string
+        }>
+      }
+      const userId = req.user?.id
+
+      await prisma.analyticsEvent.createMany({
+        data: events.map((event) => ({
+          type: event.type,
+          props: (() => {
+            const sanitized = sanitizeProps(event.type, event.props)
+            return sanitized === undefined
+              ? undefined
+              : JSON.stringify(sanitized).slice(0, MAX_PROPS_CHARS)
+          })(),
+          userId: userId ?? null,
+          visitorId: event.visitorId ?? null,
+        })),
+      })
+
+      sendSuccess(res, { accepted: events.length })
+    } catch (error) {
+      next(error)
     }
-    const userId = req.user?.id
-
-    await prisma.analyticsEvent.createMany({
-      data: events.map((event) => ({
-        type: event.type,
-        props:
-          event.props === undefined
-            ? undefined
-            : JSON.stringify(event.props).slice(0, MAX_PROPS_CHARS),
-        userId: userId ?? null,
-        visitorId: event.visitorId ?? null,
-      })),
-    })
-
-    sendSuccess(res, { accepted: events.length })
-  } catch (error) {
-    next(error)
-  }
-})
+  },
+)
 
 /** 管理端聚合：GET /admin/analytics?days=14 */
 export async function aggregateEvents(days: number) {
   const since = new Date()
-  since.setHours(0, 0, 0, 0)
-  since.setDate(since.getDate() - (days - 1))
+  since.setUTCHours(0, 0, 0, 0)
+  since.setUTCDate(since.getUTCDate() - (days - 1))
 
-  const grouped = await prisma.analyticsEvent.groupBy({
-    by: ['type', 'createdAt'],
-    where: { createdAt: { gte: since } },
-    _count: { _all: true },
-  })
+  // SQLite 聚合下推（Prisma 以 epoch 毫秒整数存 DATETIME）：
+  // datetime(createdAt/1000,'unixepoch') 转回 UTC 日期，避免高基数取回全量行
+  const rows = await prisma.$queryRawUnsafe<Array<{ day: string; type: string; count: bigint }>>(
+    `SELECT substr(datetime(createdAt / 1000, 'unixepoch'), 1, 10) AS day, type, COUNT(*) AS count
+     FROM AnalyticsEvent
+     WHERE createdAt >= ?
+     GROUP BY day, type
+     ORDER BY day`,
+    since.getTime(),
+  )
 
-  // 按日聚合
   const dayMap = new Map<string, Map<string, number>>()
   for (let index = 0; index < days; index += 1) {
     const date = new Date(since)
     date.setDate(since.getDate() + index)
-    dayMap.set(dateKey(date), new Map())
+    dayMap.set(date.toISOString().slice(0, 10), new Map())
   }
 
   const totals = new Map<string, number>()
-  for (const group of grouped) {
-    const key = dateKey(group.createdAt)
-    const day = dayMap.get(key)
+  for (const row of rows) {
+    const day = dayMap.get(row.day)
     if (day === undefined) continue
-    const count = group._count._all
-    day.set(group.type, (day.get(group.type) ?? 0) + count)
-    totals.set(group.type, (totals.get(group.type) ?? 0) + count)
+    const count = Number(row.count)
+    day.set(row.type, (day.get(row.type) ?? 0) + count)
+    totals.set(row.type, (totals.get(row.type) ?? 0) + count)
   }
 
   return {
@@ -101,11 +150,4 @@ export async function aggregateEvents(days: number) {
     })),
     totals: Object.fromEntries(totals),
   }
-}
-
-function dateKey(date: Date): string {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
 }

@@ -36,6 +36,18 @@ export function requireAuth(): RequestHandler {
   }
 }
 
+/** 可选认证：有有效会话则注入 req.user；匿名放行（analytics 等游客可用端点） */
+export function optionalAuth(): RequestHandler {
+  return async (req, _res, next) => {
+    try {
+      await loadRequestUser(req)
+    } catch {
+      // 匿名放行
+    }
+    next()
+  }
+}
+
 export function requireAdmin(): RequestHandler {
   return async (req, _res, next) => {
     try {

@@ -222,3 +222,9 @@
 - **浏览器实测**：示例图 → Chen（4 实体/3 菱形/15 属性椭圆/21 连线）→ 整理 ◇（0 形状重叠）→ 切关系型（4 节点/3 边坐标保留）→ 切回 Chen（22 形状坐标保留）→ Ctrl+Z 撤销布局。
 - **测试结果**：11 项 Chen 投影测试（折叠/属性种类/弱实体/端点标签/语义编辑联动/自引用/切换坐标分离/策略覆盖）；verify 全绿（270 测试 / 4 构建）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · R8 — Analytics / SEO / 隐私 / Admin 保护
+
+- **主要完成**：optionalAuth 中间件（游客放行、登录用户关联 userId，analytics 实测两者分支）；事件级 props 白名单（每类型仅允许键，字符串截断 64，sql/email/phone 等绝不落库，实测仅白名单键保留）；聚合 SQL 化下推（`substr(datetime(createdAt/1000,'unixepoch'),1,10)` 分组——Prisma 以 epoch 毫秒整数存 DATETIME，实测字符串比较恒假已修复为 epoch 比较）；Admin：最后活跃管理员封禁保护（ConflictError）+ 管理员自封禁保护；配置键白名单（maintenanceMode/siteNotice + 值 schema 校验）；/admin/* 全部 `Cache-Control: no-store`；维护模式变更即时失效（配置 PUT 主动 resetMaintenanceCache，实测 503 立即生效）。视口落盘与草稿清除已在 R5 顺带完成（exportJson 写回当前 notation 视口、discardDraft 清 IndexedDB）。
+- **测试结果**：8 项新测试（optionalAuth 关联/props 白名单/UTC 日聚合/自封禁/多管理员不误伤/no-store/配置白名单/维护模式即时生效）；verify 全绿（278 测试 / 4 构建）。
+- **Commit**：见 git log。

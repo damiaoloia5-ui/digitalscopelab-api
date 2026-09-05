@@ -1,8 +1,9 @@
 import { APP_VERSION } from '@digitalscopelab/config'
 import { maskEmail, maskPhone } from '@digitalscopelab/utils'
+import { z } from 'zod'
 
 import { getEnv } from '../../config/env'
-import { NotFoundError, ValidationError } from '../../lib/errors'
+import { ConflictError, NotFoundError, ValidationError } from '../../lib/errors'
 import { prisma } from '../../lib/prisma'
 
 /**
@@ -137,6 +138,16 @@ export async function setUserStatus(
   if (user === null) throw new NotFoundError('用户不存在')
   if (user.id === adminId) throw new ValidationError('不能封禁自己')
 
+  // 最后一位活跃管理员保护：封禁后至少保留一位可用 ADMIN
+  if (status === 'BANNED' && user.role === 'ADMIN') {
+    const activeAdmins = await prisma.user.count({
+      where: { role: 'ADMIN', status: 'ACTIVE', id: { not: userId } },
+    })
+    if (activeAdmins === 0) {
+      throw new ConflictError('不能封禁最后一位活跃管理员（将导致后台失去访问入口）')
+    }
+  }
+
   await prisma.$transaction([
     prisma.user.update({ where: { id: userId }, data: { status } }),
     // 封禁即吊销全部会话
@@ -236,8 +247,19 @@ export async function getSystemStatus(): Promise<AdminSystemData> {
   }
 }
 
+/** 正式支持的站点配置键白名单（新增配置必须在此声明 schema） */
+export const SITE_CONFIG_KEYS = ['maintenanceMode', 'siteNotice'] as const
+export type SiteConfigKey = (typeof SITE_CONFIG_KEYS)[number]
+
+const SITE_CONFIG_VALUE_SCHEMA: Record<SiteConfigKey, z.ZodType<string>> = {
+  maintenanceMode: z.enum(['true', 'false']),
+  siteNotice: z.string().max(200),
+}
+
 export async function getConfig(): Promise<Record<string, string>> {
-  const records = await prisma.siteConfig.findMany()
+  const records = await prisma.siteConfig.findMany({
+    where: { key: { in: [...SITE_CONFIG_KEYS] } },
+  })
   return Object.fromEntries(records.map((record) => [record.key, record.value]))
 }
 
@@ -246,13 +268,20 @@ export async function setConfig(
   entries: Record<string, string>,
 ): Promise<Record<string, string>> {
   for (const [key, value] of Object.entries(entries)) {
-    if (!/^[a-z][a-zA-Z0-9.]{0,50}$/.test(key)) {
-      throw new ValidationError(`配置键不合法：${key}`)
+    if (!(SITE_CONFIG_KEYS as readonly string[]).includes(key)) {
+      throw new ValidationError(`不支持的配置键：${key}（白名单：${SITE_CONFIG_KEYS.join(' / ')}）`)
+    }
+    const schema = SITE_CONFIG_VALUE_SCHEMA[key as SiteConfigKey]
+    const parsed = schema.safeParse(value)
+    if (!parsed.success) {
+      throw new ValidationError(
+        `配置 ${key} 的值不合法：${parsed.error.issues[0]?.message ?? '格式错误'}`,
+      )
     }
     await prisma.siteConfig.upsert({
       where: { key },
-      update: { value },
-      create: { key, value },
+      update: { value: parsed.data },
+      create: { key, value: parsed.data },
     })
   }
   await prisma.adminActionLog.create({

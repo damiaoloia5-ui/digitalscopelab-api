@@ -34,6 +34,11 @@ const configSchema = z.record(z.string(), z.string())
 
 export const adminRouter = Router()
 adminRouter.use(requireAdmin())
+// 敏感接口禁止浏览器/代理缓存
+adminRouter.use((_req, res, next) => {
+  res.set('Cache-Control', 'no-store')
+  next()
+})
 
 adminRouter.get('/overview', async (_req, res, next) => {
   try {
@@ -119,7 +124,13 @@ adminRouter.get('/config', async (_req, res, next) => {
 adminRouter.put('/config', validate({ body: configSchema }), async (req, res, next) => {
   try {
     const entries = req.validated?.body as Record<string, string>
-    sendSuccess(res, await setConfig(currentUser(req).id, entries))
+    const result = await setConfig(currentUser(req).id, entries)
+    // 维护模式变更即时生效（不等 30s 缓存过期）
+    if ('maintenanceMode' in entries) {
+      const { resetMaintenanceCache } = await import('../../middleware/runtime-guard')
+      resetMaintenanceCache()
+    }
+    sendSuccess(res, result)
   } catch (error) {
     next(error)
   }
