@@ -29,6 +29,7 @@
     "db:migrate:dev": "pnpm --filter @digitalscopelab/api-server db:migrate:dev",
     "db:studio": "pnpm --filter @digitalscopelab/api-server db:studio",
     "start:api": "pnpm --filter @digitalscopelab/api-server start",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "version:sync": "node scripts/sync-version.mjs"
   },
   "dependencies": {

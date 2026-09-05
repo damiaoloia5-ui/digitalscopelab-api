@@ -26,20 +26,21 @@ pnpm dev:admin    # 仅管理后台     http://localhost:5175
 pnpm dev:api      # 仅 API 服务    http://localhost:3000（tsx watch 热重载）
 ```
 
-| 命令                                | 说明                                     |
-| ----------------------------------- | ---------------------------------------- |
-| `pnpm lint`                         | ESLint 全仓检查                          |
-| `pnpm format` / `pnpm format:check` | Prettier 格式化 / 校验                   |
-| `pnpm typecheck`                    | 根 + 全部包的 TypeScript 严格检查        |
-| `pnpm test` / `pnpm test:watch`     | Vitest 单次 / 监听模式                   |
-| `pnpm build`                        | 全部应用生产构建                         |
-| `pnpm build:staging`                | 以 staging 模式构建前端                  |
-| `pnpm db:generate`                  | 重新生成 Prisma Client                   |
-| `pnpm db:push`                      | 本地开发同步数据库结构（不产生迁移）     |
-| `pnpm db:migrate:dev`               | 开发阶段创建迁移文件                     |
-| `pnpm db:migrate`                   | 部署阶段应用迁移（staging / production） |
-| `pnpm db:studio`                    | 打开 Prisma Studio                       |
-| `pnpm version:sync`                 | 根 package.json 版本号 → packages/config |
+| 命令                                | 说明                                                                       |
+| ----------------------------------- | -------------------------------------------------------------------------- |
+| `pnpm lint`                         | ESLint 全仓检查                                                            |
+| `pnpm format` / `pnpm format:check` | Prettier 格式化 / 校验                                                     |
+| `pnpm typecheck`                    | 根 + 全部包的 TypeScript 严格检查                                          |
+| `pnpm test` / `pnpm test:watch`     | Vitest 单次 / 监听模式                                                     |
+| `pnpm build`                        | 全部应用生产构建                                                           |
+| `pnpm verify`                       | 一键门禁：format:check + lint + typecheck + test + build（阶段提交前必跑） |
+| `pnpm build:staging`                | 以 staging 模式构建前端                                                    |
+| `pnpm db:generate`                  | 重新生成 Prisma Client                                                     |
+| `pnpm db:push`                      | 本地开发同步数据库结构（不产生迁移）                                       |
+| `pnpm db:migrate:dev`               | 开发阶段创建迁移文件                                                       |
+| `pnpm db:migrate`                   | 部署阶段应用迁移（staging / production）                                   |
+| `pnpm db:studio`                    | 打开 Prisma Studio                                                         |
+| `pnpm version:sync`                 | 根 package.json 版本号 → packages/config                                   |
 
 ## 环境变量
 
