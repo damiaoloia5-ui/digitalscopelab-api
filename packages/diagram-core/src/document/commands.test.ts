@@ -6,6 +6,7 @@ import { parseDocument } from './schema'
 import type { DiagramDocument } from './types'
 import {
   addFieldCommand,
+  createRemoveFieldCascadeCommand,
   addNodeCommand,
   addRelationCommand,
   applyLayoutCommand,
@@ -243,5 +244,105 @@ describe('CommandStack', () => {
     expect(document.edges).toHaveLength(0)
     document = stack.undo(document)
     expect(document.edges).toHaveLength(1)
+  })
+})
+
+describe('createRemoveFieldCascadeCommand', () => {
+  it('删除字段连带关系边并清理外键指针，撤销完整恢复', () => {
+    const document = parseDocument(
+      erModelToDocument({
+        entities: [
+          {
+            name: 'a',
+            fields: [
+              {
+                name: 'id',
+                type: 'INT',
+                nullable: false,
+                primaryKey: true,
+                unique: false,
+                autoIncrement: false,
+              },
+              {
+                name: 'name',
+                type: 'VARCHAR(50)',
+                nullable: false,
+                primaryKey: false,
+                unique: false,
+                autoIncrement: false,
+              },
+            ],
+          },
+          {
+            name: 'b',
+            fields: [
+              {
+                name: 'aid',
+                type: 'INT',
+                nullable: true,
+                primaryKey: false,
+                unique: false,
+                autoIncrement: false,
+              },
+              {
+                name: 'memo',
+                type: 'TEXT',
+                nullable: true,
+                primaryKey: false,
+                unique: false,
+                autoIncrement: false,
+              },
+            ],
+          },
+        ],
+        relations: [
+          { sourceEntity: 'b', sourceFields: ['aid'], targetEntity: 'a', targetFields: ['id'] },
+        ],
+      }),
+    )
+
+    const fieldId = document.nodes[1]?.data.fields[0]?.id as string
+    const stack = createCommandStack()
+    const next = stack.execute(
+      createRemoveFieldCascadeCommand(document, 'entity-b', fieldId),
+      document,
+    )
+
+    expect(next.nodes[1]?.data.fields).toHaveLength(1)
+    expect(next.edges).toHaveLength(0)
+    expect(() => parseDocument(next)).not.toThrow()
+
+    const restored = stack.undo(next)
+    expect(restored.nodes[1]?.data.fields).toHaveLength(2)
+    expect(restored.edges).toHaveLength(1)
+    expect(restored.nodes[1]?.data.fields[0]).toEqual(document.nodes[1]?.data.fields[0])
+    expect(() => parseDocument(restored)).not.toThrow()
+  })
+
+  it('拒绝删除实体的最后一个字段', () => {
+    const document = parseDocument(
+      erModelToDocument({
+        entities: [
+          {
+            name: 'solo',
+            fields: [
+              {
+                name: 'id',
+                type: 'INT',
+                nullable: false,
+                primaryKey: true,
+                unique: false,
+                autoIncrement: false,
+              },
+            ],
+          },
+        ],
+        relations: [],
+      }),
+    )
+    const fieldId = document.nodes[0]?.data.fields[0]?.id as string
+    expect(() => createRemoveFieldCascadeCommand(document, 'entity-solo', fieldId)).toThrow(
+      /至少保留一个字段/,
+    )
   })
 })

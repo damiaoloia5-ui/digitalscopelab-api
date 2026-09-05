@@ -285,3 +285,74 @@ export function renameDocumentCommand(from: string, to: string): DiagramCommand 
       withUpdatedAt({ ...document, metadata: { ...document.metadata, name: from } }),
   }
 }
+
+/**
+ * 级联删除字段：同时移除引用该字段的边，并清理其他字段上指向它的外键指针。
+ * 基于快照实现，撤销时完整恢复（含字段在列表中的原位置）。
+ */
+export function createRemoveFieldCascadeCommand(
+  document: DiagramDocument,
+  nodeId: string,
+  fieldId: string,
+): DiagramCommand {
+  const node = document.nodes.find((item) => item.id === nodeId)
+  const field = node?.data.fields.find((item) => item.id === fieldId)
+  if (node === undefined || field === undefined) {
+    throw new Error(`字段不存在：${nodeId}/${fieldId}`)
+  }
+  if (node.data.fields.length <= 1) {
+    throw new Error('实体至少保留一个字段，如需移除请删除整个实体')
+  }
+
+  const nodeSnapshot = JSON.parse(JSON.stringify(node)) as typeof node
+  const edgeSnapshots = document.edges.filter(
+    (edge) =>
+      (edge.source.nodeId === nodeId && edge.source.fieldIds.includes(fieldId)) ||
+      (edge.target.nodeId === nodeId && edge.target.fieldIds.includes(fieldId)),
+  )
+  const edgeIds = new Set(edgeSnapshots.map((edge) => edge.id))
+
+  return {
+    label: '删除字段（级联）',
+    apply: (current) => {
+      const cleaned = {
+        ...current,
+        nodes: current.nodes.map((item) => {
+          if (item.id !== nodeId) {
+            // 清理其他节点字段上指向该字段的外键指针
+            const fieldsTouched = item.data.fields.some(
+              (candidate) => candidate.foreignKey?.targetFieldId === fieldId,
+            )
+            if (!fieldsTouched) return item
+            return {
+              ...item,
+              data: {
+                ...item.data,
+                fields: item.data.fields.map((candidate) =>
+                  candidate.foreignKey?.targetFieldId === fieldId
+                    ? { ...candidate, foreignKey: undefined }
+                    : candidate,
+                ),
+              },
+            }
+          }
+          return {
+            ...item,
+            data: {
+              ...item.data,
+              fields: item.data.fields.filter((candidate) => candidate.id !== fieldId),
+            },
+          }
+        }),
+        edges: current.edges.filter((edge) => !edgeIds.has(edge.id)),
+      }
+      return withUpdatedAt(cleaned)
+    },
+    revert: (current) =>
+      withUpdatedAt({
+        ...current,
+        nodes: current.nodes.map((item) => (item.id === nodeId ? nodeSnapshot : item)),
+        edges: [...current.edges.filter((edge) => !edgeIds.has(edge.id)), ...edgeSnapshots],
+      }),
+  }
+}

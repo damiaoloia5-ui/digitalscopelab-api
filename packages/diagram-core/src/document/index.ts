@@ -14,6 +14,7 @@ export { createFieldId, createId, erModelToDocument } from './er-to-document'
 export type { ToDocumentOptions } from './er-to-document'
 export {
   addFieldCommand,
+  createRemoveFieldCascadeCommand,
   addNodeCommand,
   addRelationCommand,
   applyLayoutCommand,
