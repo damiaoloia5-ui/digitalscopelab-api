@@ -295,3 +295,25 @@
 ### 遗留
 
 - 无（F6 收尾：真相复扫/干净安装/生产构建扫描/打包/tag）。
+
+## 2026-09-05 · F6：真相复扫、全量回归与 v0.11.0-rc.1 发布候选
+
+### 内容
+
+- 功能真相复扫：全 app 无 规划中/Coming Soon/占位 入口残留（主站模块矩阵与后台导航的
+  “规划中”标签为真实路线图陈述）；主站 Diagram 描述与首页导语更新为四图种真实能力；
+  修复 /diagram/uml-class 路由 meta 误用 ER 文案。
+- 生产内容扫描：三前端 dist 与 api-server dist 对 localhost/.example/mock-provider 零命中
+  （修复三 app config 的无条件 localhost 站点回退 → DEV 守卫 + window.location.origin）。
+- 干净安装：pnpm install --frozen-lockfile 通过（新增 dev 依赖 happy-dom 供 DOM 单测）。
+- 浏览器 E2E：类图（生成/布局/选中/检查器/标记与虚线）、时序（order 严格递增/返回虚线/
+  生命线）、流程图（八符号/分支标签/零重叠）、ER 双表示法零回归（4 实体 3 关系；
+  Chen 15 属性椭圆 + 3 关系菱形）。
+- 版本 0.10.0 → 0.11.0（唯一来源根 package.json，sync-version 同步）。
+- 产物：digitalscopelab-source-v0.11.0.tar.gz（296 文件）与
+  digitalscopelab-release-v0.11.0.tar.gz（仅生成未部署）。
+- 最终门禁：42 测试文件 319 用例通过；lint 零警告；5 端类型检查通过；4 构建通过。
+
+### 判定
+
+READY FOR TENCENT CLOUD STAGING（等待用户授权连接后再执行；本轮按指令停止于本地 RC）。

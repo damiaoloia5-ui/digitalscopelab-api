@@ -364,7 +364,7 @@ DiagramDocument ──► 自动布局 / 导出
 | F3    | UML 时序图：脚本 DSL 解析/专用布局/编辑器/测试                                                                  | F1    | ✅   |
 | F4    | 流程图：脚本 DSL 解析/布局/渲染/编辑器/测试                                                                     | F1    | ✅   |
 | F5    | 统一 UX：三个新编辑器路由与入口页 / 草稿（按图种隔离）/ 云端保存 / 项目页类型徽标 / Analytics 图种属性          | F2-F4 | ✅   |
-| F6    | Feature Truth 复扫 + 全量回归 + Clean/Production-like 验证 + 打包 + Tag v0.11.0-rc.1                            | 全部  | 🔄   |
+| F6    | Feature Truth 复扫 + 全量回归 + Clean/Production-like 验证 + 打包 + Tag v0.11.0-rc.1                            | 全部  | ✅   |
 
 ## 不变量
 
