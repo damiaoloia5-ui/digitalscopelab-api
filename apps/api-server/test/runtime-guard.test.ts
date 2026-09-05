@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
-import { clearMockOutboxes } from '../src/modules/auth/auth.providers'
+import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
 import { resetMaintenanceCache } from '../src/middleware/runtime-guard'
 import { loginAndGetCookie, resetDatabase } from './helpers'
 

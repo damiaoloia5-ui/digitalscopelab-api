@@ -185,3 +185,9 @@
 - **主要完成**：`packages/config` 新增 `resolvePublicConfig`（VITE_API_BASE_URL/VITE_SITE_URL → {apiBaseUrl, siteUrl, analyticsEndpoint}），三个 app 各建 `src/config.ts` 唯一环境入口（业务代码禁止直接读 import.meta.env）；analytics 端点改由配置注入（`initTracker({endpoint})`），跨源端点自动禁用 sendBeacon 改用 fetch keepalive + credentials:include（SameSite=Lax Cookie 不随跨源 beacon 携带）+ 2 项传输测试；sitemap/robots/canonical/OG 全部切换真实生产域名（digitalscopelab.com / diagram.digitalscopelab.com），canonical 运行时取 VITE_SITE_URL（Staging 构建注入各自域名）；新增 `.env.staging.example`（<占位> 域名）与三 app 的 `.env.production.example`。
 - **测试结果**：verify 全绿（196 测试 / 4 构建）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · R2 — 认证与 Provider 加固
+
+- **主要完成**：Provider Registry（SMS/WECHAT/EMAIL_PROVIDER ∈ mock|tencent|wechat|disabled；production 默认 disabled、显式 mock 或缺凭据均启动失败——接入 env fail-fast）；验证码先发送后落库（失败不消耗冷却/限额，实测通过）；BIND/PASSWORD 用途验证码全部要求登录（新端点 /sms/bind-send、/password/send-code、email/send 加鉴权）；PASSWORD 用途形成完整闭环（首设密码专用，与 LOGIN 用途隔离且测试互斥）；渠道判别 schema（discriminated union：PHONE↔手机号、EMAIL↔邮箱，跨传 400）；微信票据一次性消费（consumeTicket，登录/绑定重放均 401，他人票据不可窃取）；会话写放大治理（lastSeenAt 10 分钟节流 + 续期条件写，实测连续请求不重复写）；/auth/capabilities 公开端点（前端隐藏禁用登录方式）；LoginGuard 保留。旧 auth.providers/wechat.provider 删除，测试套件全面迁移 + 18 项新加固测试。
+- **测试结果**：verify 全绿（214 测试 / 4 构建）。
+- **Commit**：见 git log。

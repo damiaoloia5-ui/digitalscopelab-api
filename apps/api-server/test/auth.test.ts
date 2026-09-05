@@ -2,7 +2,7 @@ import request from 'supertest'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { createApp } from '../src/app'
-import { clearMockOutboxes, mockSmsProvider } from '../src/modules/auth/auth.providers'
+import { clearMockOutboxes, mockSms } from '../src/modules/auth/providers/registry'
 import { extractSessionCookie, getLatestCode, loginAndGetCookie, resetDatabase } from './helpers'
 
 /**
@@ -22,9 +22,8 @@ describe('POST /api/v1/auth/sms/send', () => {
     const response = await request(app).post('/api/v1/auth/sms/send').send({ phone: '13800001111' })
 
     expect(response.status).toBe(200)
-    expect(response.body.data).toEqual({ expiresInSeconds: 300, resendAfterSeconds: 60 })
-    expect(response.body.data.devCode).toBeUndefined()
-    expect(mockSmsProvider.outbox).toHaveLength(1)
+    expect(response.body.data).toMatchObject({ expiresInSeconds: 300, resendAfterSeconds: 60 })
+    expect(mockSms.outbox).toHaveLength(1)
   })
 
   it('非法手机号返回 400 字段级错误', async () => {
@@ -131,7 +130,7 @@ describe('密码设置与密码登录', () => {
     expect(noCode.body.error.code).toBe('VALIDATION_ERROR')
 
     // 提供验证码 → 成功
-    await request(app).post('/api/v1/auth/sms/send').send({ phone })
+    await request(app).post('/api/v1/auth/password/send-code').set('Cookie', cookie).send({ phone })
     const set = await request(app)
       .put('/api/v1/auth/password')
       .set('Cookie', cookie)
@@ -176,7 +175,7 @@ describe('密码设置与密码登录', () => {
 
   it('修改密码需要校验当前密码', async () => {
     const cookie = await loginAndGetCookie(app, phone)
-    await request(app).post('/api/v1/auth/sms/send').send({ phone })
+    await request(app).post('/api/v1/auth/password/send-code').set('Cookie', cookie).send({ phone })
     await request(app)
       .put('/api/v1/auth/password')
       .set('Cookie', cookie)

@@ -9,7 +9,7 @@ import {
 
 import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
-import { clearMockOutboxes } from '../src/modules/auth/auth.providers'
+import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
 import { loginAndGetCookie } from './helpers'
 
 /** 云端项目与图表：CRUD、所有权、软删、文档校验 */

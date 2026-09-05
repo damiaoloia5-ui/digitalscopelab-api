@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { WechatBindPollData, WechatQrData } from '@digitalscopelab/types'
 
 import { createApp } from '../src/app'
-import { clearMockOutboxes } from '../src/modules/auth/auth.providers'
+import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
 import { extractSessionCookie, loginAndGetCookie, resetDatabase } from './helpers'
 
 /** 微信扫码（Mock Provider 全链路）：登录与绑定 */

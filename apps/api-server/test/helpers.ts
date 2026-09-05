@@ -2,7 +2,7 @@ import request from 'supertest'
 import type { Express } from 'express'
 
 import { prisma } from '../src/lib/prisma'
-import { mockSmsProvider } from '../src/modules/auth/auth.providers'
+import { mockSms } from '../src/modules/auth/providers/registry'
 
 /** 认证集成测试共享助手（Mock 短信渠道，无外部依赖） */
 
@@ -24,8 +24,8 @@ export async function resetDatabase(): Promise<void> {
 }
 
 export async function getLatestCode(phone: string): Promise<string> {
-  for (let index = mockSmsProvider.outbox.length - 1; index >= 0; index -= 1) {
-    const message = mockSmsProvider.outbox[index]
+  for (let index = mockSms.outbox.length - 1; index >= 0; index -= 1) {
+    const message = mockSms.outbox[index]
     if (message !== undefined && message.target === phone) return message.code
   }
   throw new Error(`Mock 发件箱中没有 ${phone} 的验证码`)

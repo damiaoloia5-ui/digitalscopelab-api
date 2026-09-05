@@ -5,7 +5,7 @@ import { APP_VERSION } from '@digitalscopelab/config'
 
 import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
-import { clearMockOutboxes } from '../src/modules/auth/auth.providers'
+import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
 import { loginAndGetCookie } from './helpers'
 
 /** 管理后台：角色矩阵、用户封禁、审计、脱敏 */
@@ -173,9 +173,9 @@ describe('站点配置与系统状态', () => {
 })
 
 async function getCode(phone: string): Promise<string> {
-  const { mockSmsProvider } = await import('../src/modules/auth/auth.providers')
-  for (let index = mockSmsProvider.outbox.length - 1; index >= 0; index -= 1) {
-    const message = mockSmsProvider.outbox[index]
+  const { mockSms } = await import('../src/modules/auth/providers/registry')
+  for (let index = mockSms.outbox.length - 1; index >= 0; index -= 1) {
+    const message = mockSms.outbox[index]
     if (message !== undefined && message.target === phone) return message.code
   }
   throw new Error('no code')

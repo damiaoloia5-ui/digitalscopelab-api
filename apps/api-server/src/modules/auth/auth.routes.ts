@@ -9,12 +9,11 @@ import { AuthenticationError, RateLimitError } from '../../lib/errors'
 import { logger } from '../../lib/logger'
 import { prisma } from '../../lib/prisma'
 import { sendFailure, sendSuccess } from '../../lib/response'
-import { validate } from '../../middleware/validate'
 import { currentUser, requireAuth } from '../../middleware/auth'
+import { validate } from '../../middleware/validate'
 import { CN_PHONE_PATTERN, PASSWORD_PATTERN } from './auth.policy'
-import { mockSmsProvider } from './auth.providers'
-import { isWechatProviderMock, wechatTicketFlow } from './wechat.provider'
 import {
+  assertUserActive,
   bindIdentity,
   bindWechatTicket,
   findUserByPhone,
@@ -28,7 +27,6 @@ import {
   unbindIdentity,
   updateDisplayName,
   verifyPasswordForUser,
-  assertUserActive,
 } from './auth.service'
 import { LoginGuard } from './login-guard'
 import {
@@ -37,37 +35,24 @@ import {
   destroySession,
   setSessionCookie,
 } from './session.service'
+import { resolveEmailProvider, resolveSmsProvider, resolveWechatFlow } from './providers/registry'
 
 /**
- * /api/v1/auth —— 认证路由（P1：短信验证码 / 手机密码；P2 增加微信与绑定）。
+ * /api/v1/auth —— 认证路由（R2 加固版）。
+ *
+ * - 登录验证码（LOGIN）：游客可请求；
+ * - 绑定验证码（BIND）/ 密码验证码（PASSWORD）：必须已登录；
+ * - 渠道判别：SMS 端点只收手机号、EMAIL 端点只收邮箱（discriminated union）；
+ * - 微信票据一次性消费；capabilities 公开返回各登录方式可用性（前端隐藏禁用入口）。
  */
 
 const loginGuard = new LoginGuard()
 
 const phoneSchema = z.string().regex(CN_PHONE_PATTERN, '手机号格式不正确')
+const emailSchema = z.string().email('邮箱格式不正确')
 const passwordSchema = z.string().regex(PASSWORD_PATTERN, '密码需 8-128 位且包含字母和数字')
-
-const sendCodeSchema = z.object({
-  phone: phoneSchema,
-  purpose: z.enum(['LOGIN', 'BIND']).default('LOGIN'),
-})
-const smsLoginSchema = z.object({
-  phone: phoneSchema,
-  code: z.string().regex(/^\d{6}$/, '验证码为 6 位数字'),
-})
-const passwordLoginSchema = z.object({ phone: phoneSchema, password: z.string().min(1).max(128) })
-const setPasswordSchema = z
-  .object({
-    newPassword: passwordSchema,
-    currentPassword: z.string().min(1).max(128).optional(),
-    smsCode: z
-      .string()
-      .regex(/^\d{6}$/)
-      .optional(),
-  })
-  .refine((value) => value.currentPassword !== undefined || value.smsCode !== undefined, {
-    message: '需提供当前密码或短信验证码',
-  })
+const codeSchema = z.string().regex(/^\d{6}$/, '验证码为 6 位数字')
+const ticketSchema = z.object({ ticket: z.string().min(16).max(64) })
 
 function buildAuthRateLimiter() {
   const env = getEnv()
@@ -85,44 +70,34 @@ function buildAuthRateLimiter() {
 
 export const authRouter = Router()
 
-const emailSchema = z.string().email('邮箱格式不正确')
-const WECHAT_TICKET_TTL_SECONDS = 300
+/* ---------------- 公开端点（豁免认证限流） ---------------- */
 
-const emailSendSchema = z.object({ email: emailSchema })
-const bindSchema = z.object({
-  provider: z.enum(['PHONE', 'EMAIL']),
-  identifier: z.union([phoneSchema, emailSchema]),
-  code: z.string().regex(/^\d{6}$/, '验证码为 6 位数字'),
-})
-const profileSchema = z.object({
-  displayName: z.string().trim().min(1, '昵称不能为空').max(24, '昵称最长 24 个字符'),
-})
-const ticketSchema = z.object({ ticket: z.string().min(16).max(64) })
-
-// 微信扫码的取票与轮询端点豁免认证限流：票据为 32 字节随机值、轮询只读，
-// 施加 20 次/分钟的严格限流会与正常轮询节奏冲突（仍受全局限流保护）。
-authRouter.post('/wechat/qrcode', async (_req, res, next) => {
+/** 各登录方式可用性（前端 capability detection） */
+authRouter.get('/capabilities', (_req, res, next) => {
   try {
-    const record = wechatTicketFlow.createTicket('login')
+    const sms = resolveSmsProvider().status
+    const wechat = resolveWechatFlow().status
+    const email = resolveEmailProvider().status
     sendSuccess(res, {
-      ticket: record.ticket,
-      qrPayload: record.qrPayload,
-      expiresInSeconds: WECHAT_TICKET_TTL_SECONDS,
-      mock: isWechatProviderMock,
+      sms: { enabled: sms.enabled, mock: sms.mock, selection: sms.selection },
+      wechat: { enabled: wechat.enabled, mock: wechat.mock, selection: wechat.selection },
+      email: { enabled: email.enabled, mock: email.mock, selection: email.selection },
     })
   } catch (error) {
     next(error)
   }
 })
 
-authRouter.post('/wechat/bind/qrcode', requireAuth(), async (req, res, next) => {
+authRouter.post('/wechat/qrcode', (_req, res, next) => {
   try {
-    const record = wechatTicketFlow.createTicket('bind', currentUser(req).id)
+    const { flow, status } = resolveWechatFlow()
+    if (!status.enabled || flow === null) throw new AuthenticationError('微信登录暂未开放')
+    const record = flow.createTicket('login')
     sendSuccess(res, {
       ticket: record.ticket,
       qrPayload: record.qrPayload,
-      expiresInSeconds: WECHAT_TICKET_TTL_SECONDS,
-      mock: isWechatProviderMock,
+      expiresInSeconds: 300,
+      mock: status.mock,
     })
   } catch (error) {
     next(error)
@@ -132,9 +107,12 @@ authRouter.post('/wechat/bind/qrcode', requireAuth(), async (req, res, next) => 
 authRouter.post('/wechat/poll', validate({ body: ticketSchema }), async (req, res, next) => {
   try {
     const { ticket } = req.validated?.body as { ticket: string }
-    const record = wechatTicketFlow.lookupTicket(ticket)
+    const { flow, status } = resolveWechatFlow()
+    if (!status.enabled || flow === null) throw new AuthenticationError('微信登录暂未开放')
+
+    const record = flow.lookupTicket(ticket)
     if (record === null || record.mode !== 'login') {
-      throw new AuthenticationError('二维码已失效，请刷新后重试')
+      throw new AuthenticationError('二维码已失效或已被使用，请刷新后重试')
     }
     if (record.openid === undefined) {
       sendSuccess(res, { status: 'pending' })
@@ -154,40 +132,12 @@ authRouter.post('/wechat/poll', validate({ body: ticketSchema }), async (req, re
   }
 })
 
-authRouter.post(
-  '/wechat/bind/poll',
-  requireAuth(),
-  validate({ body: ticketSchema }),
-  async (req, res, next) => {
-    try {
-      const { ticket } = req.validated?.body as { ticket: string }
-      const record = wechatTicketFlow.lookupTicket(ticket)
-      if (record === null || record.mode !== 'bind') {
-        throw new AuthenticationError('二维码已失效，请刷新后重试')
-      }
-      if (record.openid === undefined) {
-        sendSuccess(res, { status: 'pending' })
-        return
-      }
-      const user = await bindWechatTicket(ticket, currentUser(req).id)
-      logger.info('identity_bound', {
-        userId: user.id,
-        provider: 'WECHAT',
-        requestId: req.requestId,
-      })
-      sendSuccess(res, { status: 'bound', identities: user.identities.map(toPublicIdentity) })
-    } catch (error) {
-      next(error)
-    }
-  },
-)
-
-// Mock 模拟确认：仅在非生产环境且 Provider 为 Mock 时挂载，禁止伪装真实微信
-if (isWechatProviderMock && getEnv().nodeEnv !== 'production') {
+// Mock 模拟确认：仅非生产环境且 Provider 为 Mock 时挂载
+if (resolveWechatFlow().status.mock && getEnv().nodeEnv !== 'production') {
   authRouter.post('/wechat/mock/confirm', validate({ body: ticketSchema }), (req, res, next) => {
     try {
       const { ticket } = req.validated?.body as { ticket: string }
-      const confirmed = wechatTicketFlow.confirmTicket(ticket)
+      const confirmed = resolveWechatFlow().flow?.confirmTicket(ticket) ?? false
       sendSuccess(res, { confirmed })
     } catch (error) {
       next(error)
@@ -197,48 +147,55 @@ if (isWechatProviderMock && getEnv().nodeEnv !== 'production') {
 
 authRouter.use(buildAuthRateLimiter())
 
-authRouter.post('/sms/send', validate({ body: sendCodeSchema }), async (req, res, next) => {
-  try {
-    const body = req.validated?.body as { phone: string; purpose: 'LOGIN' | 'BIND' }
-    const result = await sendVerificationCode({
-      channel: 'SMS',
-      target: body.phone,
-      purpose: body.purpose,
-      requestIp: req.ip,
-    })
+/* ---------------- 登录验证码（LOGIN，游客可请求） ---------------- */
 
-    // 仅开发环境返回验证码，便于本地联调（Mock 渠道）
-    const devCode =
-      getEnv().nodeEnv === 'development'
-        ? pickDevCode(mockSmsProvider.outbox, body.phone)
-        : undefined
+authRouter.post(
+  '/sms/send',
+  validate({ body: z.object({ phone: phoneSchema }) }),
+  async (req, res, next) => {
+    try {
+      const { phone } = req.validated?.body as { phone: string }
+      const result = await sendVerificationCode({
+        channel: 'SMS',
+        target: phone,
+        purpose: 'LOGIN',
+        requestIp: req.ip,
+      })
 
-    logger.info('sms_code_sent', { target: maskPhone(body.phone), requestId: req.requestId })
-    sendSuccess(res, { ...result, ...(devCode !== undefined ? { devCode } : {}) })
-  } catch (error) {
-    next(error)
-  }
-})
+      const devCode = pickDevCode(phone)
+      logger.info('sms_code_sent', { target: maskPhone(phone), requestId: req.requestId })
+      sendSuccess(res, { ...result, ...(devCode !== undefined ? { devCode } : {}) })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
 
-authRouter.post('/sms/login', validate({ body: smsLoginSchema }), async (req, res, next) => {
-  try {
-    const { phone, code } = req.validated?.body as { phone: string; code: string }
-    const user = await loginByPhoneWithCode(phone, code)
-    const token = await createSession(user.id)
-    setSessionCookie(res, token)
-    logger.info('user_logged_in', { userId: user.id, method: 'sms', requestId: req.requestId })
-    sendSuccess(res, {
-      user: toPublicUser(user),
-      identities: user.identities.map(toPublicIdentity),
-    })
-  } catch (error) {
-    next(error)
-  }
-})
+authRouter.post(
+  '/sms/login',
+  validate({ body: z.object({ phone: phoneSchema, code: codeSchema }) }),
+  async (req, res, next) => {
+    try {
+      const { phone, code } = req.validated?.body as { phone: string; code: string }
+      const user = await loginByPhoneWithCode(phone, code)
+      const token = await createSession(user.id)
+      setSessionCookie(res, token)
+      logger.info('user_logged_in', { userId: user.id, method: 'sms', requestId: req.requestId })
+      sendSuccess(res, {
+        user: toPublicUser(user),
+        identities: user.identities.map(toPublicIdentity),
+      })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
 
 authRouter.post(
   '/password/login',
-  validate({ body: passwordLoginSchema }),
+  validate({
+    body: z.object({ phone: phoneSchema, password: z.string().min(1).max(128) }),
+  }),
   async (req, res, next) => {
     try {
       const { phone, password } = req.validated?.body as { phone: string; password: string }
@@ -291,10 +248,33 @@ authRouter.get('/me', requireAuth(), async (req, res, next) => {
   }
 })
 
+authRouter.post('/logout', requireAuth(), async (req, res, next) => {
+  try {
+    if (req.sessionToken !== undefined) await destroySession(req.sessionToken)
+    clearSessionCookie(res)
+    logger.info('user_logged_out', { userId: currentUser(req).id, requestId: req.requestId })
+    sendSuccess(res, { loggedOut: true })
+  } catch (error) {
+    next(error)
+  }
+})
+
+/* ---------------- 以下端点全部需要登录 ---------------- */
+
 authRouter.put(
   '/password',
   requireAuth(),
-  validate({ body: setPasswordSchema }),
+  validate({
+    body: z
+      .object({
+        newPassword: passwordSchema,
+        currentPassword: z.string().min(1).max(128).optional(),
+        smsCode: codeSchema.optional(),
+      })
+      .refine((value) => value.currentPassword !== undefined || value.smsCode !== undefined, {
+        message: '需提供当前密码或短信验证码',
+      }),
+  }),
   async (req, res, next) => {
     try {
       const body = req.validated?.body as {
@@ -311,39 +291,92 @@ authRouter.put(
   },
 )
 
-authRouter.post('/logout', requireAuth(), async (req, res, next) => {
-  try {
-    if (req.sessionToken !== undefined) await destroySession(req.sessionToken)
-    clearSessionCookie(res)
-    logger.info('user_logged_out', { userId: currentUser(req).id, requestId: req.requestId })
-    sendSuccess(res, { loggedOut: true })
-  } catch (error) {
-    next(error)
-  }
-})
+/** 密码首设验证码（PASSWORD 用途，需登录） */
+authRouter.post(
+  '/password/send-code',
+  requireAuth(),
+  validate({ body: z.object({ phone: phoneSchema }) }),
+  async (req, res, next) => {
+    try {
+      const { phone } = req.validated?.body as { phone: string }
+      const result = await sendVerificationCode({
+        channel: 'SMS',
+        target: phone,
+        purpose: 'PASSWORD',
+        requestIp: req.ip,
+      })
+      logger.info('sms_code_sent', {
+        target: maskPhone(phone),
+        purpose: 'PASSWORD',
+        requestId: req.requestId,
+      })
+      const devCode = pickDevCode(phone)
+      sendSuccess(res, { ...result, ...(devCode !== undefined ? { devCode } : {}) })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
 
-/* ---------------- P2：邮箱 / 身份绑定 / 资料 ---------------- */
+/** 绑定手机号验证码（BIND 用途，需登录） */
+authRouter.post(
+  '/sms/bind-send',
+  requireAuth(),
+  validate({ body: z.object({ phone: phoneSchema }) }),
+  async (req, res, next) => {
+    try {
+      const { phone } = req.validated?.body as { phone: string }
+      const result = await sendVerificationCode({
+        channel: 'SMS',
+        target: phone,
+        purpose: 'BIND',
+        requestIp: req.ip,
+      })
+      logger.info('sms_code_sent', {
+        target: maskPhone(phone),
+        purpose: 'BIND',
+        requestId: req.requestId,
+      })
+      const devCode = pickDevCode(phone)
+      sendSuccess(res, { ...result, ...(devCode !== undefined ? { devCode } : {}) })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
 
-authRouter.post('/email/send', validate({ body: emailSendSchema }), async (req, res, next) => {
-  try {
-    const { email } = req.validated?.body as { email: string }
-    const result = await sendVerificationCode({
-      channel: 'EMAIL',
-      target: email,
-      purpose: 'BIND',
-      requestIp: req.ip,
-    })
-    logger.info('email_code_sent', { target: email, requestId: req.requestId })
-    sendSuccess(res, result)
-  } catch (error) {
-    next(error)
-  }
-})
+/** 绑定邮箱验证码（BIND 用途，需登录） */
+authRouter.post(
+  '/email/send',
+  requireAuth(),
+  validate({ body: z.object({ email: emailSchema }) }),
+  async (req, res, next) => {
+    try {
+      const { email } = req.validated?.body as { email: string }
+      const result = await sendVerificationCode({
+        channel: 'EMAIL',
+        target: email,
+        purpose: 'BIND',
+        requestIp: req.ip,
+      })
+      logger.info('email_code_sent', { requestId: req.requestId })
+      const devCode = pickDevCode(email)
+      sendSuccess(res, { ...result, ...(devCode !== undefined ? { devCode } : {}) })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
 
 authRouter.post(
   '/identities/bind',
   requireAuth(),
-  validate({ body: bindSchema }),
+  validate({
+    body: z.discriminatedUnion('provider', [
+      z.object({ provider: z.literal('PHONE'), identifier: phoneSchema, code: codeSchema }),
+      z.object({ provider: z.literal('EMAIL'), identifier: emailSchema, code: codeSchema }),
+    ]),
+  }),
   async (req, res, next) => {
     try {
       const body = req.validated?.body as {
@@ -377,12 +410,65 @@ authRouter.delete('/identities/:id', requireAuth(), async (req, res, next) => {
 authRouter.patch(
   '/profile',
   requireAuth(),
-  validate({ body: profileSchema }),
+  validate({
+    body: z.object({
+      displayName: z.string().trim().min(1, '昵称不能为空').max(24, '昵称最长 24 个字符'),
+    }),
+  }),
   async (req, res, next) => {
     try {
       const { displayName } = req.validated?.body as { displayName: string }
       await updateDisplayName(currentUser(req).id, displayName)
       sendSuccess(res, { updated: true })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+/* ---------------- 微信绑定（需登录） ---------------- */
+
+authRouter.post('/wechat/bind/qrcode', requireAuth(), (req, res, next) => {
+  try {
+    const { flow, status } = resolveWechatFlow()
+    if (!status.enabled || flow === null) throw new AuthenticationError('微信登录暂未开放')
+    const record = flow.createTicket('bind', currentUser(req).id)
+    sendSuccess(res, {
+      ticket: record.ticket,
+      qrPayload: record.qrPayload,
+      expiresInSeconds: 300,
+      mock: status.mock,
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
+authRouter.post(
+  '/wechat/bind/poll',
+  requireAuth(),
+  validate({ body: ticketSchema }),
+  async (req, res, next) => {
+    try {
+      const { ticket } = req.validated?.body as { ticket: string }
+      const { flow, status } = resolveWechatFlow()
+      if (!status.enabled || flow === null) throw new AuthenticationError('微信登录暂未开放')
+
+      const record = flow.lookupTicket(ticket)
+      if (record === null || record.mode !== 'bind') {
+        throw new AuthenticationError('二维码已失效或已被使用，请刷新后重试')
+      }
+      if (record.openid === undefined) {
+        sendSuccess(res, { status: 'pending' })
+        return
+      }
+      const user = await bindWechatTicket(ticket, currentUser(req).id)
+      logger.info('identity_bound', {
+        userId: user.id,
+        provider: 'WECHAT',
+        requestId: req.requestId,
+      })
+      sendSuccess(res, { status: 'bound', identities: user.identities.map(toPublicIdentity) })
     } catch (error) {
       next(error)
     }

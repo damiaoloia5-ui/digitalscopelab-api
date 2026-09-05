@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
-import { clearMockOutboxes } from '../src/modules/auth/auth.providers'
+import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
 import { extractSessionCookie, resetDatabase } from './helpers'
 
 /** 事件采集：游客/登录上报、校验、admin 聚合 */
@@ -75,9 +75,9 @@ describe('GET /api/v1/admin/analytics', () => {
 })
 
 async function code(phone: string): Promise<string> {
-  const { mockSmsProvider } = await import('../src/modules/auth/auth.providers')
-  for (let index = mockSmsProvider.outbox.length - 1; index >= 0; index -= 1) {
-    const message = mockSmsProvider.outbox[index]
+  const { mockSms } = await import('../src/modules/auth/providers/registry')
+  for (let index = mockSms.outbox.length - 1; index >= 0; index -= 1) {
+    const message = mockSms.outbox[index]
     if (message !== undefined && message.target === phone) return message.code
   }
   throw new Error('no code')

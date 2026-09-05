@@ -3,6 +3,8 @@ import 'dotenv/config'
 import { parseEnvList } from '@digitalscopelab/utils'
 import { z } from 'zod'
 
+import { validateProviderConfiguration } from '../modules/auth/providers/registry'
+
 /**
  * 服务端环境变量加载与校验。
  *
@@ -111,6 +113,8 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
   ) {
     issues.push('AUTH_PEPPER: staging / production 环境必须配置 16 位以上的随机胡椒值')
   }
+
+  issues.push(...validateProviderConfiguration(raw))
 
   if (issues.length > 0) throw new EnvValidationError(issues)
 

@@ -9,6 +9,8 @@ import { SESSION_COOKIE_NAME } from './auth.policy'
  * 会话服务（ADR-005）：服务端 Session 表 + HttpOnly Cookie。
  * Cookie：HttpOnly + Secure(staging/production) + SameSite=Lax + Path=/。
  */
+/** lastSeenAt 最小写间隔（写放大治理） */
+const SESSION_TOUCH_INTERVAL_MS = 10 * 60_000
 
 export interface AuthUser {
   id: string
@@ -38,14 +40,25 @@ export async function getAuthUser(token: string): Promise<AuthUser | null> {
   }
   if (session.user.status !== 'ACTIVE') return null
 
-  // 滑动续期：剩余有效期不足一半时延长；同时刷新 lastSeenAt
+  // 写放大治理：lastSeenAt 每 10 分钟最多写一次；滑动续期仅在剩余不足一半时执行
   const env = getEnv()
   const fullTtlMs = env.sessionTtlHours * 3_600_000
-  const remaining = session.expiresAt.getTime() - Date.now()
-  const expiresAt = remaining < fullTtlMs / 2 ? new Date(Date.now() + fullTtlMs) : session.expiresAt
-  await prisma.session
-    .update({ where: { id: session.id }, data: { lastSeenAt: new Date(), expiresAt } })
-    .catch(() => undefined)
+  const now = Date.now()
+  const remaining = session.expiresAt.getTime() - now
+  const touchDue = now - session.lastSeenAt.getTime() >= SESSION_TOUCH_INTERVAL_MS
+  const renewDue = remaining < fullTtlMs / 2
+
+  if (touchDue || renewDue) {
+    await prisma.session
+      .update({
+        where: { id: session.id },
+        data: {
+          ...(touchDue ? { lastSeenAt: new Date(now) } : {}),
+          ...(renewDue ? { expiresAt: new Date(now + fullTtlMs) } : {}),
+        },
+      })
+      .catch(() => undefined)
+  }
 
   return { id: session.user.id, role: session.user.role }
 }

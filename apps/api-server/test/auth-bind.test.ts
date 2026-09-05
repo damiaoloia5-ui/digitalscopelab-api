@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
-import { clearMockOutboxes, mockEmailProvider } from '../src/modules/auth/auth.providers'
+import { clearMockOutboxes, mockEmail } from '../src/modules/auth/providers/registry'
 import {
   allowResend,
   extractSessionCookie,
@@ -21,18 +21,26 @@ beforeEach(async () => {
   await resetDatabase()
 })
 
-async function sendBindCode(channel: 'SMS' | 'EMAIL', target: string): Promise<string> {
+async function sendBindCode(
+  channel: 'SMS' | 'EMAIL',
+  target: string,
+  cookie: string,
+): Promise<string> {
   if (channel === 'SMS') {
     const response = await request(app)
-      .post('/api/v1/auth/sms/send')
-      .send({ phone: target, purpose: 'BIND' })
+      .post('/api/v1/auth/sms/bind-send')
+      .set('Cookie', cookie)
+      .send({ phone: target })
     expect(response.status).toBe(200)
     return getLatestCode(target)
   }
-  const response = await request(app).post('/api/v1/auth/email/send').send({ email: target })
+  const response = await request(app)
+    .post('/api/v1/auth/email/send')
+    .set('Cookie', cookie)
+    .send({ email: target })
   expect(response.status).toBe(200)
-  for (let index = mockEmailProvider.outbox.length - 1; index >= 0; index -= 1) {
-    const message = mockEmailProvider.outbox[index]
+  for (let index = mockEmail.outbox.length - 1; index >= 0; index -= 1) {
+    const message = mockEmail.outbox[index]
     if (message !== undefined && message.target === target) return message.code
   }
   throw new Error(`Mock 邮箱发件箱中没有 ${target} 的验证码`)
@@ -49,7 +57,7 @@ describe('POST /api/v1/auth/identities/bind', () => {
     expect(cookie).toMatch(/^dsl_session=/)
 
     const phone = '13922223333'
-    const code = await sendBindCode('SMS', phone)
+    const code = await sendBindCode('SMS', phone, cookie)
     const bind = await request(app)
       .post('/api/v1/auth/identities/bind')
       .set('Cookie', cookie)
@@ -63,7 +71,7 @@ describe('POST /api/v1/auth/identities/bind', () => {
   it('身份已属于其他账户时返回 409', async () => {
     const ownerCookie = await loginAndGetCookie(app, '13933334444')
     const phone = '13955556666'
-    const code = await sendBindCode('SMS', phone)
+    const code = await sendBindCode('SMS', phone, ownerCookie)
     const bind = await request(app)
       .post('/api/v1/auth/identities/bind')
       .set('Cookie', ownerCookie)
@@ -73,7 +81,7 @@ describe('POST /api/v1/auth/identities/bind', () => {
     // 另一个用户尝试绑定同一手机号
     const otherCookie = await loginAndGetCookie(app, '13977778888')
     await allowResend(phone)
-    const codeAgain = await sendBindCode('SMS', phone)
+    const codeAgain = await sendBindCode('SMS', phone, otherCookie)
     const conflict = await request(app)
       .post('/api/v1/auth/identities/bind')
       .set('Cookie', otherCookie)
@@ -92,7 +100,7 @@ describe('POST /api/v1/auth/identities/bind', () => {
       .send({ provider: 'EMAIL', identifier: email, code: '000000' })
     expect(wrong.status).toBe(401)
 
-    const code = await sendBindCode('EMAIL', email)
+    const code = await sendBindCode('EMAIL', email, cookie)
     const bind = await request(app)
       .post('/api/v1/auth/identities/bind')
       .set('Cookie', cookie)

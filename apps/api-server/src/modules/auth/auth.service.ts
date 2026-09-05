@@ -6,9 +6,15 @@ import { randomSixDigitCode, sha256Hex } from '../../lib/crypto'
 import { hashPassword, verifyPassword } from '../../lib/password'
 import { prisma } from '../../lib/prisma'
 import { AuthenticationError, ConflictError, NotFoundError, RateLimitError } from '../../lib/errors'
-import type { OutboxMessage } from './auth.providers'
-import { emailProvider, smsProvider } from './auth.providers'
-import { wechatTicketFlow } from './wechat.provider'
+import {
+  clearMockOutboxes,
+  mockEmail,
+  mockSms,
+  resolveEmailProvider,
+  resolveSmsProvider,
+  resolveWechatFlow,
+  type OutboxMessage,
+} from './providers/registry'
 import {
   CODE_MAX_ATTEMPTS,
   IP_HOURLY_LIMIT,
@@ -18,8 +24,13 @@ import {
 } from './auth.policy'
 
 /**
- * 认证领域服务：验证码、登录、账户查询。
- * 所有时间敏感逻辑接受可选 now 注入，保证策略测试确定性。
+ * 认证领域服务（R2 加固版）。
+ *
+ * 关键变更：
+ * - 先经 Provider 发送、成功后才落库 —— 发送失败不消耗冷却/限额；
+ * - 渠道与目标判别校验（PHONE↔手机号、EMAIL↔邮箱）；
+ * - 微信票据一次性消费（consumeTicket）；
+ * - BIND / PASSWORD 用途验证码必须已登录。
  */
 
 export type VerificationChannel = 'SMS' | 'EMAIL'
@@ -38,6 +49,11 @@ export interface SendCodeResult {
   resendAfterSeconds: number
 }
 
+/** 测试辅助：清空 Mock 发件箱（真实渠道无发件箱概念） */
+export function resetMockOutboxes(): void {
+  clearMockOutboxes()
+}
+
 function hashCode(channel: string, target: string, code: string): string {
   return sha256Hex(`${channel}:${target}:${code}:${getEnv().authPepper}`)
 }
@@ -45,7 +61,7 @@ function hashCode(channel: string, target: string, code: string): string {
 export async function sendVerificationCode(input: SendCodeInput): Promise<SendCodeResult> {
   const now = input.now ?? new Date()
 
-  // 冷却：同一目标 60s 内只允许一条
+  // 限额预检（仅基于已成功发送的记录）
   const recent = await prisma.verificationCode.findFirst({
     where: {
       channel: input.channel,
@@ -58,7 +74,6 @@ export async function sendVerificationCode(input: SendCodeInput): Promise<SendCo
     throw new RateLimitError('发送过于频繁，请稍后重试')
   }
 
-  // 同一目标 24h 上限
   const targetCount = await prisma.verificationCode.count({
     where: {
       channel: input.channel,
@@ -70,7 +85,6 @@ export async function sendVerificationCode(input: SendCodeInput): Promise<SendCo
     throw new RateLimitError('该账号今日验证码发送次数已达上限')
   }
 
-  // 同一 IP 1h 上限
   if (input.requestIp !== undefined) {
     const ipCount = await prisma.verificationCode.count({
       where: {
@@ -83,7 +97,28 @@ export async function sendVerificationCode(input: SendCodeInput): Promise<SendCo
     }
   }
 
-  const code = randomSixDigitCode()
+  // 渠道可用性与发送（失败直接抛出，不落库）
+  if (input.channel === 'SMS') {
+    const { provider } = resolveSmsProvider()
+    if (provider === null) throw new AuthenticationError('短信登录暂未开放')
+    const code = randomSixDigitCode()
+    await provider.sendLoginCode(input.target, code)
+    await persistCode(input, code, now)
+  } else {
+    const { provider } = resolveEmailProvider()
+    if (provider === null) throw new AuthenticationError('邮箱验证暂未开放')
+    const code = randomSixDigitCode()
+    await provider.sendVerificationCode(input.target, code)
+    await persistCode(input, code, now)
+  }
+
+  return {
+    expiresInSeconds: VERIFICATION_CODE_TTL_SECONDS,
+    resendAfterSeconds: Math.ceil(SEND_COOLDOWN_MS / 1000),
+  }
+}
+
+async function persistCode(input: SendCodeInput, code: string, now: Date): Promise<void> {
   await prisma.verificationCode.create({
     data: {
       channel: input.channel,
@@ -91,22 +126,10 @@ export async function sendVerificationCode(input: SendCodeInput): Promise<SendCo
       purpose: input.purpose,
       codeHash: hashCode(input.channel, input.target, code),
       requestIp: input.requestIp,
-      // 显式使用注入时钟，保证冷却/限额统计与业务时间一致
       createdAt: now,
       expiresAt: new Date(now.getTime() + VERIFICATION_CODE_TTL_SECONDS * 1000),
     },
   })
-
-  if (input.channel === 'SMS') {
-    await smsProvider.sendLoginCode(input.target, code)
-  } else {
-    await emailProvider.sendVerificationCode(input.target, code)
-  }
-
-  return {
-    expiresInSeconds: VERIFICATION_CODE_TTL_SECONDS,
-    resendAfterSeconds: Math.ceil(SEND_COOLDOWN_MS / 1000),
-  }
 }
 
 export interface VerifyCodeInput {
@@ -117,7 +140,6 @@ export interface VerifyCodeInput {
   now?: Date
 }
 
-/** 校验并消费验证码；失败原因统一为宽泛文案，避免账号枚举 */
 export async function verifyCode(input: VerifyCodeInput): Promise<void> {
   const now = input.now ?? new Date()
 
@@ -167,7 +189,6 @@ export interface UserWithIdentities {
   }>
 }
 
-/** 手机验证码登录：身份不存在则自动创建账户（首登即注册） */
 export async function loginByPhoneWithCode(
   phone: string,
   code: string,
@@ -181,7 +202,7 @@ export async function loginByPhoneWithCode(
     return existing
   }
 
-  const user = await prisma.user.create({
+  return prisma.user.create({
     data: {
       displayName: `用户${phone.slice(-4)}`,
       identities: {
@@ -190,10 +211,8 @@ export async function loginByPhoneWithCode(
     },
     include: { identities: true },
   })
-  return user
 }
 
-/** 手机号 + 密码登录（密码校验由路由层配合 LoginGuard 执行） */
 export async function findUserByPhone(phone: string): Promise<UserWithIdentities | null> {
   const identity = await prisma.authIdentity.findUnique({
     where: { provider_identifier: { provider: 'PHONE', identifier: phone } },
@@ -221,7 +240,7 @@ export interface SetPasswordInput {
   smsCode?: string
 }
 
-/** 设置/修改密码：已有密码必须校验旧密码；首次设置必须通过短信验证码 */
+/** 首次设置/修改密码：首设用 PASSWORD 用途验证码；修改用当前密码 */
 export async function setPassword(input: SetPasswordInput): Promise<void> {
   const user = await prisma.user.findUnique({
     where: { id: input.userId },
@@ -247,7 +266,7 @@ export async function setPassword(input: SetPasswordInput): Promise<void> {
     await verifyCode({
       channel: 'SMS',
       target: phoneIdentity.identifier,
-      purpose: 'LOGIN',
+      purpose: 'PASSWORD',
       code: input.smsCode,
     })
   }
@@ -264,10 +283,127 @@ export function assertUserActive(user: { status: string }): void {
   }
 }
 
+/* ---------------- 微信（票据一次性消费） ---------------- */
+
+export async function loginByWechatTicket(ticket: string): Promise<UserWithIdentities> {
+  const { flow } = resolveWechatFlow()
+  if (flow === null) throw new AuthenticationError('微信登录暂未开放')
+
+  const consumed = flow.consumeTicket(ticket)
+  if (consumed === null || consumed.mode !== 'login') {
+    throw new AuthenticationError('二维码已失效或已被使用，请刷新后重试')
+  }
+
+  const identity = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'WECHAT', identifier: consumed.openid } },
+    include: { user: { include: { identities: true } } },
+  })
+  if (identity !== null) {
+    assertUserActive(identity.user)
+    return identity.user
+  }
+
+  return prisma.user.create({
+    data: {
+      displayName: `微信用户${consumed.openid.slice(-4)}`,
+      identities: {
+        create: { provider: 'WECHAT', identifier: consumed.openid, verifiedAt: new Date() },
+      },
+    },
+    include: { identities: true },
+  })
+}
+
+export async function bindWechatTicket(
+  ticket: string,
+  userId: string,
+): Promise<UserWithIdentities> {
+  const { flow } = resolveWechatFlow()
+  if (flow === null) throw new AuthenticationError('微信登录暂未开放')
+
+  const consumed = flow.consumeTicket(ticket)
+  if (consumed === null || consumed.mode !== 'bind' || consumed.userId !== userId) {
+    throw new AuthenticationError('二维码已失效或已被使用，请刷新后重试')
+  }
+
+  await ensureIdentityAvailable('WECHAT', consumed.openid)
+  await prisma.authIdentity.create({
+    data: { userId, provider: 'WECHAT', identifier: consumed.openid, verifiedAt: new Date() },
+  })
+  return getUserWithIdentities(userId)
+}
+
+/* ---------------- 身份绑定 ---------------- */
+
+export interface BindIdentityInput {
+  userId: string
+  provider: 'PHONE' | 'EMAIL'
+  identifier: string
+  code: string
+}
+
+export async function bindIdentity(input: BindIdentityInput): Promise<UserWithIdentities> {
+  const channel: VerificationChannel = input.provider === 'PHONE' ? 'SMS' : 'EMAIL'
+  await verifyCode({ channel, target: input.identifier, purpose: 'BIND', code: input.code })
+
+  await ensureIdentityAvailable(input.provider, input.identifier)
+  await prisma.authIdentity.create({
+    data: {
+      userId: input.userId,
+      provider: input.provider,
+      identifier: input.identifier,
+      verifiedAt: new Date(),
+    },
+  })
+  return getUserWithIdentities(input.userId)
+}
+
+export async function unbindIdentity(userId: string, identityId: string): Promise<void> {
+  const identity = await prisma.authIdentity.findUnique({ where: { id: identityId } })
+  if (identity === null || identity.userId !== userId) {
+    throw new NotFoundError('身份不存在')
+  }
+
+  if (identity.provider === 'PHONE' || identity.provider === 'WECHAT') {
+    const remaining = await prisma.authIdentity.count({
+      where: { userId, id: { not: identityId }, provider: { in: ['PHONE', 'WECHAT'] } },
+    })
+    if (remaining === 0) {
+      throw new ConflictError('不能解绑最后一个可登录身份，请先绑定其他登录方式')
+    }
+  }
+
+  await prisma.authIdentity.delete({ where: { id: identityId } })
+}
+
+export async function updateDisplayName(userId: string, displayName: string): Promise<void> {
+  await prisma.user.update({ where: { id: userId }, data: { displayName } })
+}
+
+async function ensureIdentityAvailable(provider: string, identifier: string): Promise<void> {
+  const existing = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider, identifier } },
+    select: { id: true },
+  })
+  if (existing !== null) {
+    throw new ConflictError('该身份已绑定其他账户')
+  }
+}
+
+async function getUserWithIdentities(userId: string): Promise<UserWithIdentities> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { identities: true },
+  })
+  if (user === null) throw new AuthenticationError()
+  return user
+}
+
+/* ---------------- 对外展示 ---------------- */
+
 export function maskIdentifier(provider: string, identifier: string): string {
   if (provider === 'PHONE') return maskPhone(identifier)
   if (provider === 'EMAIL') return maskEmail(identifier)
-  // WECHAT openid 等长随机串：保留前 4 后 2
   if (identifier.length > 8) return `${identifier.slice(0, 4)}****${identifier.slice(-2)}`
   return '****'
 }
@@ -299,129 +435,17 @@ export function toPublicIdentity(identity: {
   }
 }
 
-/** 开发环境联调便利：返回 Mock 发件箱中该目标最近一条验证码（仅 development） */
-export function pickDevCode(outbox: OutboxMessage[], target: string): string | undefined {
+/** 开发/测试环境联调便利：从 Mock 发件箱取该目标最近一条验证码 */
+export function pickDevCode(target: string): string | undefined {
+  const env = getEnv()
+  if (env.nodeEnv !== 'development' && env.nodeEnv !== 'test') return undefined
+  return pickFromOutbox(mockSms.outbox, target) ?? pickFromOutbox(mockEmail.outbox, target)
+}
+
+function pickFromOutbox(outbox: OutboxMessage[], target: string): string | undefined {
   for (let index = outbox.length - 1; index >= 0; index -= 1) {
     const message = outbox[index]
     if (message !== undefined && message.target === target) return message.code
   }
   return undefined
-}
-
-/* ---------------- P2：微信登录 / 身份绑定 / 资料 ---------------- */
-
-export async function loginByWechatTicket(ticket: string): Promise<UserWithIdentities> {
-  const record = wechatTicketFlow.lookupTicket(ticket)
-  if (record === null || record.mode !== 'login' || record.openid === undefined) {
-    throw new AuthenticationError('二维码已失效，请刷新后重试')
-  }
-
-  const identity = await prisma.authIdentity.findUnique({
-    where: { provider_identifier: { provider: 'WECHAT', identifier: record.openid } },
-    include: { user: { include: { identities: true } } },
-  })
-  if (identity !== null) {
-    assertUserActive(identity.user)
-    return identity.user
-  }
-
-  return prisma.user.create({
-    data: {
-      displayName: `微信用户${record.openid.slice(-4)}`,
-      identities: {
-        create: { provider: 'WECHAT', identifier: record.openid, verifiedAt: new Date() },
-      },
-    },
-    include: { identities: true },
-  })
-}
-
-export async function bindWechatTicket(
-  ticket: string,
-  userId: string,
-): Promise<UserWithIdentities> {
-  const record = wechatTicketFlow.lookupTicket(ticket)
-  if (
-    record === null ||
-    record.mode !== 'bind' ||
-    record.userId !== userId ||
-    record.openid === undefined
-  ) {
-    throw new AuthenticationError('二维码已失效，请刷新后重试')
-  }
-
-  await ensureIdentityAvailable('WECHAT', record.openid)
-  await prisma.authIdentity.create({
-    data: { userId, provider: 'WECHAT', identifier: record.openid, verifiedAt: new Date() },
-  })
-  return getUserWithIdentities(userId)
-}
-
-export interface BindIdentityInput {
-  userId: string
-  provider: 'PHONE' | 'EMAIL'
-  identifier: string
-  code: string
-}
-
-export async function bindIdentity(input: BindIdentityInput): Promise<UserWithIdentities> {
-  const channel: VerificationChannel = input.provider === 'PHONE' ? 'SMS' : 'EMAIL'
-  await verifyCode({ channel, target: input.identifier, purpose: 'BIND', code: input.code })
-
-  await ensureIdentityAvailable(input.provider, input.identifier)
-  await prisma.authIdentity.create({
-    data: {
-      userId: input.userId,
-      provider: input.provider,
-      identifier: input.identifier,
-      verifiedAt: new Date(),
-    },
-  })
-  return getUserWithIdentities(input.userId)
-}
-
-/** 可登录身份 = PHONE（验证码/密码）或 WECHAT；解绑后必须至少保留一个 */
-export async function unbindIdentity(userId: string, identityId: string): Promise<void> {
-  const identity = await prisma.authIdentity.findUnique({ where: { id: identityId } })
-  if (identity === null || identity.userId !== userId) {
-    throw new NotFoundError('身份不存在')
-  }
-
-  if (identity.provider === 'PHONE' || identity.provider === 'WECHAT') {
-    const remaining = await prisma.authIdentity.count({
-      where: {
-        userId,
-        id: { not: identityId },
-        provider: { in: ['PHONE', 'WECHAT'] },
-      },
-    })
-    if (remaining === 0) {
-      throw new ConflictError('不能解绑最后一个可登录身份，请先绑定其他登录方式')
-    }
-  }
-
-  await prisma.authIdentity.delete({ where: { id: identityId } })
-}
-
-export async function updateDisplayName(userId: string, displayName: string): Promise<void> {
-  await prisma.user.update({ where: { id: userId }, data: { displayName } })
-}
-
-async function ensureIdentityAvailable(provider: string, identifier: string): Promise<void> {
-  const existing = await prisma.authIdentity.findUnique({
-    where: { provider_identifier: { provider, identifier } },
-    select: { id: true },
-  })
-  if (existing !== null) {
-    throw new ConflictError('该身份已绑定其他账户')
-  }
-}
-
-async function getUserWithIdentities(userId: string): Promise<UserWithIdentities> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    include: { identities: true },
-  })
-  if (user === null) throw new AuthenticationError()
-  return user
 }
