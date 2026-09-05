@@ -24,6 +24,7 @@ import {
   validateGraphDiagram,
 } from '../index'
 import { migrateV1ToV2 } from './schema-v2'
+import type { DiagramDocumentLegacy } from './types'
 import type { DiagramDocumentV2 } from './semantics'
 
 describe('createGraphDocument 工厂', () => {
@@ -218,13 +219,14 @@ describe('图形命令栈', () => {
 
 /* ---------------- 夹具 ---------------- */
 
-function buildMinimalV1() {
+function buildMinimalV1(): DiagramDocumentLegacy {
   return {
-    version: 1,
-    type: 'ER',
+    version: 1 as const,
+    type: 'ER' as const,
     nodes: [
       {
         id: 'entity-user',
+        kind: 'er-entity' as const,
         position: { x: 0, y: 0 },
         data: {
           name: 'user',
@@ -249,6 +251,7 @@ function buildMinimalV1() {
       name: 't',
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
+      source: 'manual',
     },
   }
 }

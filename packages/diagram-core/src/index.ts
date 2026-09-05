@@ -13,3 +13,4 @@ export const DIAGRAM_CORE_PACKAGE = '@digitalscopelab/diagram-core' as const
 
 export * from './sql'
 export * from './document'
+export * from './uml'

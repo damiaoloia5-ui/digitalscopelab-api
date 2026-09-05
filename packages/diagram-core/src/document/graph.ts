@@ -214,8 +214,11 @@ export function newGraphConnection(
 
 export function isGraphDocument(
   document: DiagramDocumentV2,
-): document is DiagramDocumentV2 & { semantic: GraphSemanticModel } {
-  return (GRAPH_DIAGRAM_TYPES as readonly string[]).includes(document.type)
+): document is DiagramDocumentV2 & { type: GraphDiagramType; semantic: GraphSemanticModel } {
+  return (
+    (GRAPH_DIAGRAM_TYPES as readonly string[]).includes(document.type) &&
+    document.semantic.kind === 'graph'
+  )
 }
 
 export function isErDocument(
