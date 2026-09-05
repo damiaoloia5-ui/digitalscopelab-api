@@ -209,3 +209,9 @@
 - **主要完成**（ADR-010）：v2 语义模型（ErSemanticModel：实体/字段/关系 + Chen 语义挂载 + junction 策略）；双 notation 视图状态（relational/chen 各自 positions/viewport，切换互不覆盖，setNotationCommand）；v1→v2 真实迁移注册表（migrateV1ToV2：实体/关系语义无损、id 保持、v1 坐标入 relational 视图、Chen 待自动布局；deserializeDocument 全链升级 + 服务端写入 normalize）；v2 命令体系（17 个工厂：移动/布局/视口/notation/实体（弱实体）/字段（级联快照删除+最后字段保护）/关系语义（cardinality/participation/name + inferred 标记）/文档名；CommandStack.size getter 修复；删除 v1 缺陷命令模块）；projectRelational 投影（semantic → v1 形状，渲染器/路由/导出零改动复用）；前端全面迁移 v2（store/ErCanvas/PropertyPanel/layout/export，导出补 parallel laneIndex）；忽略草稿真正清除 IndexedDB；导出 JSON 写回当前 notation 视口。
 - **测试**：18 项 v2 命令测试 + 11 项迁移/校验测试 + 项目服务端 v1→v2 兼容测试；全量 verify 通过（251 测试 / 4 构建）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · R6 — 关系型 ER 渲染加固
+
+- **主要完成**（ADR-011）：NodeGeometryIndex（O(N) 几何缓存，消除 O(E×N)；200 实体全边路由实测 2.5ms）；障碍感知 H-V-H 折线（中点竖直段避障：候选搜索→无解外绕）；自环路由（外侧成环，折点全部位于矩形之外——几何断言验证）；parallel 边 12px 错峰（画布/导出同 lane）；基数端点标签（语义驱动 1/0..1/N/0..N，画布 + SVG/PNG 导出同几何渲染）；几何断言库（rectanglesOverlap / segmentIntersectsRect / parsePathPoints）；导出 bounds 含标签留白（PADDING 48）。8 项几何测试（LR/TB 布局后边不穿无关节点、节点不重叠、自环几何、基数标签）+ 50/100/200 实体性能基线（parse ≤12ms / layout ≤59ms / route ≤2.5ms）。
+- **测试结果**：verify 全绿（259 测试 / 4 构建）。
+- **Commit**：见 git log。
