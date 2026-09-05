@@ -246,3 +246,9 @@
 - **浏览器验收**：R5-R7 期间已实测核心流程（生成/布局/编辑/撤销/导出/Chen 切换/草稿/云端/管理后台）
 - **verify**：278 测试 / 4 构建 / format / lint / typecheck 全绿
 - **Commit / Tag**：见 git log；tag v0.10.0-rc.1
+
+## 2026-09-05 · F0 — 展示页审计与范围冻结（v0.11.0 目标）
+
+- 真实展示页逐行核对：diagram-web 首页 4 张任务卡（SQL→ER 可用；Java→UML 类图 / 需求→时序图 / 代码→流程图 均为规划中占位）；main-web 仅承诺「SQL 到 ER、UML 等工程图」无更多图种。
+- 冻结范围：ER（relational+chen）+ UML_CLASS + UML_SEQUENCE + FLOWCHART。用例/活动/DFD/架构/功能模块图**未在任何展示页出现，不新增**（Feature Freeze，入 Backlog）。
+- Feature Truth 决策（记录原因）：「需求→时序图」「代码→流程图」的原文案承诺自然语言/任意代码生成，确定性解析不可实现；本轮以结构化 DSL 生成器实现真实能力，并把卡片文案修正为准确描述（交互脚本→时序图 / 流程脚本→流程图），不做虚假承诺。
