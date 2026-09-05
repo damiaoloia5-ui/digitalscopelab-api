@@ -9,6 +9,7 @@ import {
   erSemanticOf,
   graphSemanticOf,
   isGraphDocument,
+  moveElementCommand,
   newGraphConnection,
   newGraphElement,
   parseDocumentV2,
@@ -95,6 +96,22 @@ describe('schema 图形分支校验', () => {
     expect(result.success).toBe(false)
   })
 
+  it('类型化 data 校验：类图属性结构非法被拒（C2：Schema 不再是宽 Record）', () => {
+    const document = sampleClassDocument()
+    const broken = {
+      ...document,
+      semantic: {
+        ...graphSemanticOf(document),
+        elements: graphSemanticOf(document).elements.map((element) =>
+          element.id === 'bird'
+            ? { ...element, data: { ...element.data, attributes: [{ id: 'a', name: 123 }] } }
+            : element,
+        ),
+      },
+    } as unknown as DiagramDocumentV2
+    expect(documentV2Schema.safeParse(broken).success).toBe(false)
+  })
+
   it('ER 文档误用 graph semantic 被拒绝', () => {
     const v2ErLike = createGraphDocument('UML_CLASS')
     const broken = { ...v2ErLike, type: 'ER' } as unknown as DiagramDocumentV2
@@ -143,11 +160,11 @@ describe('图形命令栈', () => {
     expect(graphSemanticOf(afterRemove).connections).toHaveLength(7)
     expect(afterRemove.views.relational.positions['notify']).toBeUndefined()
 
-    // 撤销三步依次恢复：级联删除 → 添加连线 → 添加元素
+    // 撤销三步依次恢复：级联删除 → 添加连线 → 添加元素（位置恢复为删除前的位置，不是 0,0）
     const undoRemove = stack.undo(afterRemove)
     expect(graphSemanticOf(undoRemove).elements.map((element) => element.id)).toContain('notify')
     expect(graphSemanticOf(undoRemove).connections).toHaveLength(8)
-    expect(undoRemove.views.relational.positions['notify']).toEqual({ x: 0, y: 0 })
+    expect(undoRemove.views.relational.positions['notify']).toEqual({ x: 40, y: 80 })
 
     const undoConnection = stack.undo(undoRemove)
     expect(graphSemanticOf(undoConnection).connections).toHaveLength(7)
@@ -160,6 +177,59 @@ describe('图形命令栈', () => {
 
     const redoAdd = stack.redo(undoAdd)
     expect(graphSemanticOf(redoAdd).elements.map((element) => element.id)).toContain('notify')
+  })
+
+  it('多重性校验接受 1 / 0..1 / * / 1..* / 0..*（C2 审计修复回归）', () => {
+    const document = sampleClassDocument()
+    for (const [value, ok] of [
+      ['1', true],
+      ['0..1', true],
+      ['*', true],
+      ['1..*', true],
+      ['0..*', true],
+      ['2..5', true],
+      ['1..', false],
+      ['..*', false],
+      ['many', false],
+    ] as const) {
+      const issues = validateGraphDiagram({
+        diagramType: 'UML_CLASS',
+        semantic: {
+          kind: 'graph',
+          elements: graphSemanticOf(document).elements,
+          connections: [
+            {
+              id: 'rel-x',
+              kind: 'association',
+              sourceElementId: 'animal',
+              targetElementId: 'bird',
+              data: { sourceMultiplicity: value },
+            },
+          ],
+        },
+      })
+      const flagged = issues.some((issue) => issue.message.includes('多重性'))
+      expect(flagged, `多重性 ${value} 应${ok ? '接受' : '拒绝'}`).toBe(!ok)
+    }
+  })
+
+  it('移动 → 删除 → 撤销：位置保持移动后的值（C2 审计修复回归）', () => {
+    const document = sampleFlowchartDocument()
+    const stack = createCommandStack()
+
+    const moved = stack.execute(
+      moveElementCommand('relational', {
+        elementId: 'review',
+        from: { x: 0, y: 0 },
+        to: { x: 320, y: 240 },
+      }),
+      document,
+    )
+    const removed = stack.execute(removeGraphElementCascadeCommand('review'), moved)
+    expect(removed.views.relational.positions['review']).toBeUndefined()
+
+    const undone = stack.undo(removed)
+    expect(undone.views.relational.positions['review']).toEqual({ x: 320, y: 240 })
   })
 
   it('更新元素数据：浅合并 + revert 恢复完整 data', () => {

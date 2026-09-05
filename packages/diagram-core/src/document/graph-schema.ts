@@ -1,4 +1,4 @@
-import type { GraphConnection, GraphElement } from './graph'
+import type { GraphConnection, GraphElement, GraphDiagramType } from './graph'
 import {
   CLASS_CONNECTION_KINDS,
   CLASS_ELEMENT_KINDS,
@@ -7,6 +7,8 @@ import {
   FLOWCHART_ELEMENT_KINDS,
   SEQUENCE_CONNECTION_KINDS,
   SEQUENCE_ELEMENT_KINDS,
+  connectionDataSchemaFor,
+  elementDataSchemaFor,
 } from './graph'
 
 /**
@@ -80,6 +82,19 @@ export function parseGraphDocument(
       issues.push({ path: `semantic.elements[${index}]`, message: '元素名称不能为空' })
       return
     }
+    // 类型化 data 校验：Record<string,unknown> 只是底层承载，正式入口按图种 schema 收紧
+    const dataResult = elementDataSchemaFor(type as GraphDiagramType).safeParse(
+      (element as { data?: Record<string, unknown> }).data ?? {},
+    )
+    if (!dataResult.success) {
+      for (const issue of dataResult.error.issues.slice(0, 3)) {
+        issues.push({
+          path: `semantic.elements[${index}].data.${issue.path.join('.')}`,
+          message: issue.message,
+        })
+      }
+      return
+    }
     elementIds.add(element.id as string)
     parsedElements.push({
       id: element.id as string,
@@ -117,6 +132,17 @@ export function parseGraphDocument(
     if (typeof target !== 'string' || !elementIds.has(target)) {
       issues.push({ path: `semantic.connections[${index}]`, message: '连线终点引用了不存在的元素' })
       return
+    }
+    const connectionDataResult = connectionDataSchemaFor(type as GraphDiagramType).safeParse(
+      (connection as { data?: Record<string, unknown> }).data ?? {},
+    )
+    if (!connectionDataResult.success) {
+      for (const issue of connectionDataResult.error.issues.slice(0, 3)) {
+        issues.push({
+          path: `semantic.connections[${index}].data.${issue.path.join('.')}`,
+          message: issue.message,
+        })
+      }
     }
   })
 

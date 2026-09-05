@@ -70,9 +70,16 @@ export function addGraphElementCommand(
   }
 }
 
-/** 删除元素并级联删除两端引用它的连线（apply 时捕获快照，revert 原样恢复） */
+/**
+ * 删除元素并级联删除两端引用它的连线（apply 时捕获快照，revert 原样恢复）。
+ * 快照包含位置：移动 → 删除 → 撤销 必须回到移动后的位置，而不是 (0,0)。
+ */
 export function removeGraphElementCascadeCommand(elementId: string): DiagramCommand {
-  let snapshot: { element: GraphElement; connections: GraphConnection[] } | null = null
+  let snapshot: {
+    element: GraphElement
+    connections: GraphConnection[]
+    position: { x: number; y: number } | undefined
+  } | null = null
   return {
     label: '删除元素（级联）',
     apply: (document) => {
@@ -83,7 +90,7 @@ export function removeGraphElementCascadeCommand(elementId: string): DiagramComm
         (connection) =>
           connection.sourceElementId === elementId || connection.targetElementId === elementId,
       )
-      snapshot = { element, connections }
+      snapshot = { element, connections, position: document.views.relational.positions[elementId] }
       const keptConnectionIds = new Set(connections.map((connection) => connection.id))
       return touch(
         setPosition(
@@ -106,7 +113,7 @@ export function removeGraphElementCascadeCommand(elementId: string): DiagramComm
           (connections) => [...connections, ...restore.connections],
         ),
         restore.element.id,
-        { x: 0, y: 0 },
+        restore.position ?? { x: 0, y: 0 },
       )
     },
   }

@@ -255,3 +255,51 @@ describe('Provider 生产守卫（validateProviderConfiguration）', () => {
     expect(validateProviderConfiguration({ NODE_ENV: 'development' })).toHaveLength(0)
   })
 })
+
+/** 环境变量临时覆盖（用后恢复） */
+async function withProviderEnv(
+  overrides: Record<string, string | undefined>,
+  run: () => Promise<void>,
+): Promise<void> {
+  const saved = new Map<string, string | undefined>()
+  for (const key of Object.keys(overrides)) {
+    saved.set(key, process.env[key])
+    const value = overrides[key]
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  try {
+    await run()
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}
+
+describe('provider capability state（C2：禁止伪装可用）', () => {
+  it('选择 tencent 但真实实现未接入 → state=unavailable 且 enabled=false', async () => {
+    await withProviderEnv({ NODE_ENV: 'development', SMS_PROVIDER: 'tencent' }, async () => {
+      const response = await request(app).get('/api/v1/auth/capabilities').expect(200)
+      expect(response.body.data.sms.state).toBe('unavailable')
+      expect(response.body.data.sms.enabled).toBe(false)
+    })
+  })
+
+  it('mock（开发）→ state=mock 且 enabled=true', async () => {
+    await withProviderEnv({ NODE_ENV: 'development', SMS_PROVIDER: 'mock' }, async () => {
+      const response = await request(app).get('/api/v1/auth/capabilities').expect(200)
+      expect(response.body.data.sms.state).toBe('mock')
+      expect(response.body.data.sms.enabled).toBe(true)
+    })
+  })
+
+  it('disabled → state=disabled 且 enabled=false', async () => {
+    await withProviderEnv({ NODE_ENV: 'development', WECHAT_PROVIDER: 'disabled' }, async () => {
+      const response = await request(app).get('/api/v1/auth/capabilities').expect(200)
+      expect(response.body.data.wechat.state).toBe('disabled')
+      expect(response.body.data.wechat.enabled).toBe(false)
+    })
+  })
+})

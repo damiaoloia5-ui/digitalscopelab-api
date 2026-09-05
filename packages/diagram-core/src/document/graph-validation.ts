@@ -19,7 +19,7 @@ export interface GraphValidationInput {
   semantic: GraphSemanticModel
 }
 
-const MULTIPLICITY_PATTERN = /^(\d+\.\.\d+|\d+|\*)$/
+const MULTIPLICITY_PATTERN = /^(\d+\.\.\d+|\d+\.\.\*|\d+|\*)$/
 
 export function validateGraphDiagram(input: GraphValidationInput): GraphIssue[] {
   switch (input.diagramType) {

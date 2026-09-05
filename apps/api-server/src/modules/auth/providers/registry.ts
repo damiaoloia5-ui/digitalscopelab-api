@@ -22,12 +22,22 @@ export const providerSelectionSchema = z.enum(PROVIDER_SELECTION)
 
 export type ProviderChannel = 'sms' | 'wechat' | 'email'
 
+export type ProviderCapabilityState = 'disabled' | 'mock' | 'configured' | 'unavailable'
+
 export interface ProviderStatus {
   channel: ProviderChannel
   selection: ProviderSelection
   /** 对外可用性：接口层据此放行/拒绝 */
   enabled: boolean
   mock: boolean
+  /**
+   * 能力状态（C2，禁止伪装可用）：
+   * - disabled：显式关闭
+   * - mock：Mock Provider（仅非生产；生产启动即被拒绝）
+   * - configured：真实 Provider 已接入实现且凭据完整（当前无此状态，预留给真实接入）
+   * - unavailable：选择了 tencent/wechat 但真实实现尚未接入——对外不可用
+   */
+  state: ProviderCapabilityState
 }
 
 export interface SmsProviderV2 {
@@ -221,12 +231,22 @@ function currentSelection(prefix: 'SMS' | 'WECHAT' | 'EMAIL'): ProviderSelection
   return parsed.success ? parsed.data : fallback
 }
 
+function capabilityStateOf(selection: ProviderSelection): ProviderCapabilityState {
+  if (selection === 'disabled') return 'disabled'
+  if (selection === 'mock') return 'mock'
+  // 真实 Provider（tencent/wechat）实现尚未接入：即使被选择也必须对外 unavailable，
+  // 禁止“配置显示可用、实际调用空实现”的伪装（C2 审计修复）；真实接入后此处返回 configured
+  return 'unavailable'
+}
+
 function statusOf(channel: ProviderChannel, selection: ProviderSelection): ProviderStatus {
+  const state = capabilityStateOf(selection)
   return {
     channel,
     selection,
-    enabled: selection === 'mock' || selection === 'tencent' || selection === 'wechat',
+    enabled: state === 'mock' || state === 'configured',
     mock: selection === 'mock',
+    state,
   }
 }
 

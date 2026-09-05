@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { DIAGRAM_TYPES } from './graph'
+import { DIAGRAM_TYPES, connectionDataSchemaFor, elementDataSchemaFor } from './graph'
 import {
   CLASS_CONNECTION_KIND_SET,
   CLASS_ELEMENT_KIND_SET,
@@ -224,6 +224,7 @@ function validateGraphSemanticInContext(
       kind: string
       sourceElementId: string
       targetElementId: string
+      data?: Record<string, unknown>
     }>
   }
 
@@ -274,6 +275,17 @@ function validateGraphSemanticInContext(
         message: '元素名称不能为空',
       })
     }
+    // 类型化 data 校验（与 parseGraphDocument 同源；import/cloud/server 共用这道闸）
+    const dataResult = elementDataSchemaFor(diagramType).safeParse(element.data ?? {})
+    if (!dataResult.success) {
+      for (const issue of dataResult.error.issues.slice(0, 3)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['semantic', 'elements', index, 'data', ...issue.path.map(String)],
+          message: issue.message,
+        })
+      }
+    }
   })
 
   semantic.connections?.forEach((connection, index) => {
@@ -293,6 +305,18 @@ function validateGraphSemanticInContext(
         path: ['semantic', 'connections', index],
         message: `连线 ${connection.id} 引用了不存在的元素`,
       })
+    }
+    const connectionDataResult = connectionDataSchemaFor(diagramType).safeParse(
+      connection.data ?? {},
+    )
+    if (!connectionDataResult.success) {
+      for (const issue of connectionDataResult.error.issues.slice(0, 3)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['semantic', 'connections', index, 'data', ...issue.path.map(String)],
+          message: issue.message,
+        })
+      }
     }
   })
 }

@@ -79,9 +79,19 @@ authRouter.get('/capabilities', (_req, res, next) => {
     const wechat = resolveWechatFlow().status
     const email = resolveEmailProvider().status
     sendSuccess(res, {
-      sms: { enabled: sms.enabled, mock: sms.mock, selection: sms.selection },
-      wechat: { enabled: wechat.enabled, mock: wechat.mock, selection: wechat.selection },
-      email: { enabled: email.enabled, mock: email.mock, selection: email.selection },
+      sms: { enabled: sms.enabled, mock: sms.mock, selection: sms.selection, state: sms.state },
+      wechat: {
+        enabled: wechat.enabled,
+        mock: wechat.mock,
+        selection: wechat.selection,
+        state: wechat.state,
+      },
+      email: {
+        enabled: email.enabled,
+        mock: email.mock,
+        selection: email.selection,
+        state: email.state,
+      },
     })
   } catch (error) {
     next(error)
