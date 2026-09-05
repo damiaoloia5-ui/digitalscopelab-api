@@ -179,3 +179,9 @@
 
 - 逐项验证提示词审查发现：23 项源码问题全部确认存在（详见 PROJECT_PLAN R0 章节）；工作树干净基于 2fbc84f。
 - 新增 PROJECT_PLAN 第二轮章节（R1–R10 依赖序）。
+
+## 2026-09-05 · R1 — 生产配置统一
+
+- **主要完成**：`packages/config` 新增 `resolvePublicConfig`（VITE_API_BASE_URL/VITE_SITE_URL → {apiBaseUrl, siteUrl, analyticsEndpoint}），三个 app 各建 `src/config.ts` 唯一环境入口（业务代码禁止直接读 import.meta.env）；analytics 端点改由配置注入（`initTracker({endpoint})`），跨源端点自动禁用 sendBeacon 改用 fetch keepalive + credentials:include（SameSite=Lax Cookie 不随跨源 beacon 携带）+ 2 项传输测试；sitemap/robots/canonical/OG 全部切换真实生产域名（digitalscopelab.com / diagram.digitalscopelab.com），canonical 运行时取 VITE_SITE_URL（Staging 构建注入各自域名）；新增 `.env.staging.example`（<占位> 域名）与三 app 的 `.env.production.example`。
+- **测试结果**：verify 全绿（196 测试 / 4 构建）。
+- **Commit**：见 git log。

@@ -164,6 +164,9 @@ importers:
       '@digitalscopelab/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
+      '@digitalscopelab/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@digitalscopelab/diagram-core':
         specifier: workspace:*
         version: link:../../packages/diagram-core
