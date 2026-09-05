@@ -137,3 +137,12 @@
 - **测试结果**：8 项新测试（tracker 缓冲/超时/flush/静默 ×4 + 上报校验/越权聚合 ×4）；verify 全绿（191 测试 / 4 构建）。
 - **遗留**：sitemap 域名占位需部署时替换（Nginx sub_filter 或构建参数）；结构化数据 JSON-LD（Backlog）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · Phase 12 — 安全加固与运维
+
+- **主要完成**：运行时防护中间件（维护模式：SiteConfig 开关 + 30s 缓存 + 管理/健康端点豁免；Origin 纵深校验：状态变更请求 Origin 必须在白名单）；备份脚本（SQLite `VACUUM INTO` 在线一致性快照 + gzip + 轮转，零外部 CLI 依赖）；恢复演练脚本（解压 → Prisma 校验 integrity_check + 核心表 + 数据计数）；健康监控脚本（双探针 + 磁盘内存采样 JSON）；Staging/Production 冒烟脚本（索引/存活/就绪/请求 ID/404 结构/安全头 六项）；生产 RUNBOOK（不可用/恢复/回滚/磁盘告警/滥用处置五场景 + 事故记录表）；pnpm root scripts（backup:db / backup:rehearsal / health:check / smoke）。
+- **架构/数据库变化**：无新表（复用 SiteConfig）。
+- **实测结果**：备份→gzip→轮转 ✓；恢复演练 ✓（integrity ok、4 核心表、用户数一致）；生产构建 + 冒烟 6/6 ✓；健康监控 healthy:true ✓；3 项运行时防护测试；verify 全绿（194 测试 / 4 构建）。
+- **安全审计**：`pnpm audit --prod` 唯一 high = deepmerge-ts<8（Prisma 6.19.3 内部 @prisma/config 引入，仅 CLI 配置解析路径，服务不透传用户输入，实际不可达；上游修复后随 Prisma 升级）——已评估并记录，不阻塞发布。
+- **遗留**：Windows 下 Node 24 libuv assert 偶发于脚本退出时（输出不受影响，Linux 生产不受影响）；异地备份需人工/凭据（RUNBOOK 已写流程）。
+- **Commit**：见 git log。

@@ -11,6 +11,9 @@ coverage/
 .env.*
 !.env.example
 
+# 备份产物
+backups/
+
 # 本地数据库（SQLite）
 *.db
 *.db-journal

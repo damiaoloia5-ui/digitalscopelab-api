@@ -7,6 +7,7 @@ import { errorHandler } from './middleware/error-handler'
 import { buildCorsOptions } from './middleware/cors'
 import { notFound } from './middleware/not-found'
 import { createApiRateLimiter } from './middleware/rate-limit'
+import { runtimeGuard } from './middleware/runtime-guard'
 import { requestId } from './middleware/request-id'
 import { requestLogger } from './middleware/request-logger'
 import { apiV1Router, healthRouter } from './routes'
@@ -29,6 +30,7 @@ export function createApp(): Express {
   app.use(createApiRateLimiter({ windowMs: env.rateLimitWindowMs, max: env.rateLimitMax }))
   app.use(express.json({ limit: env.bodyLimit }))
   app.use(requestLogger())
+  app.use(runtimeGuard())
 
   app.use('/api/v1', apiV1Router)
   app.use('/health', healthRouter)

@@ -49,7 +49,12 @@ export default tseslint.config(
   },
   {
     // 工程脚本与运维脚本为 CLI 工具，允许使用 console
-    files: ['scripts/**/*.mjs', 'eslint.config.js', 'apps/api-server/scripts/**/*.mts'],
+    files: [
+      'scripts/**/*.mjs',
+      'eslint.config.js',
+      'apps/api-server/scripts/**/*.mts',
+      'deploy/**/*.mjs',
+    ],
     rules: {
       'no-console': 'off',
     },
