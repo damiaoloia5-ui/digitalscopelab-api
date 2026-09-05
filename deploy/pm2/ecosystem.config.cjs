@@ -13,7 +13,7 @@ module.exports = {
   apps: [
     {
       name: 'digitalscopelab-api',
-      cwd: './api-server',
+      cwd: '/opt/digitalscopelab/api-server', // 真实生产路径；bundle 内运行时按 RESTORE.md 迁移后生效
       script: 'dist/index.js',
       exec_mode: 'fork',
       instances: 1,

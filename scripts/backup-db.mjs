@@ -37,13 +37,13 @@ try {
   await prisma.$executeRawUnsafe(`VACUUM INTO '${snapshotPath.replace(/\\/g, '/')}'`)
 
   const compressed = gzipSync((await import('node:fs')).readFileSync(snapshotPath))
-  const finalPath = path.join(backupDir, `db-${timestamp}.sql.gz`)
+  const finalPath = path.join(backupDir, `db-${timestamp}.sqlite.gz`)
   writeFileSync(finalPath, compressed)
   unlinkSync(snapshotPath)
 
   // 轮转：按名称排序（含时间戳）淘汰最旧
   const backups = readdirSync(backupDir)
-    .filter((name) => name.startsWith('db-') && name.endsWith('.sql.gz'))
+    .filter((name) => name.startsWith('db-') && name.endsWith('.sqlite.gz'))
     .sort()
   for (const stale of backups.slice(0, Math.max(0, backups.length - keep))) {
     unlinkSync(path.join(backupDir, stale))

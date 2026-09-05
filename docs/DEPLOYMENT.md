@@ -24,7 +24,7 @@
 
 1. 服务器准备：Node ≥ 20、pnpm、Nginx、PM2（`npm i -g pm2`）
 2. 拉取代码：`git checkout develop && git pull`
-3. 配置环境：`cp .env.example apps/api-server/.env.staging` 并填入 staging 值（`NODE_ENV=staging`、`CORS_ORIGINS=https://staging域名,…`、`TRUST_PROXY=true`）
+3. 配置环境：`cp .env.example apps/api-server/.env（文件名固定为 .env，不同服务器持有不同值）` 并填入 staging 值（`NODE_ENV=staging`、`CORS_ORIGINS=https://staging域名,…`、`TRUST_PROXY=true`）
 4. 构建：`pnpm install --frozen-lockfile && pnpm build && pnpm db:migrate`
 5. 启动：`pm2 start deploy/pm2/ecosystem.config.cjs --env staging`
 6. Nginx：参考 `deploy/nginx/digitalscopelab.conf.example` 配置反代与静态托管

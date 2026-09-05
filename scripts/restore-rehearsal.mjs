@@ -18,7 +18,7 @@ if (!existsSync(backupDir)) {
 }
 
 const backups = readdirSync(backupDir)
-  .filter((name) => name.startsWith('db-') && name.endsWith('.sql.gz'))
+  .filter((name) => name.startsWith('db-') && name.endsWith('.sqlite.gz'))
   .sort()
 const latest = backups.at(-1)
 if (latest === undefined) {

@@ -46,7 +46,7 @@ pnpm dev:api      # 仅 API 服务    http://localhost:3000（tsx watch 热重�
 
 模板见根目录 `.env.example`，复制为 `apps/api-server/.env` 使用。staging / production 缺少 `CORS_ORIGINS` 等关键变量时服务会**拒绝启动**。详细清单与安全要求见 `docs/SECURITY.md`。
 
-前端变量放在各 app 目录的 `.env.development` / `.env.staging` / `.env.production`（参考各 app 的 `.env.example`）。
+前端变量放在各 app 目录的 `.env.development` / `.env（文件名固定为 .env，不同服务器持有不同值）` / `.env.production`（参考各 app 的 `.env.example`）。
 
 ## 代码规范
 

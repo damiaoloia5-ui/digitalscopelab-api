@@ -13,6 +13,7 @@ coverage/
 
 # 备份产物
 backups/
+releases/
 
 # 本地数据库（SQLite）
 *.db

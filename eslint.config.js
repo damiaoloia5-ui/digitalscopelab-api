@@ -9,6 +9,7 @@ export default tseslint.config(
     ignores: [
       '**/node_modules/',
       '**/dist/',
+      'releases/',
       '**/coverage/',
       '**/*.gen.*',
       'apps/api-server/prisma/data/',
@@ -45,6 +46,12 @@ export default tseslint.config(
         'warn',
         { prefer: 'type-imports', fixStyle: 'inline-type-imports' },
       ],
+    },
+  },
+  {
+    files: ['apps/diagram-web/src/**/*.test.ts'],
+    rules: {
+      'no-console': 'off',
     },
   },
   {

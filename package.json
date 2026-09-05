@@ -35,6 +35,8 @@
     "backup:rehearsal": "node scripts/restore-rehearsal.mjs backups apps/api-server/prisma",
     "health:check": "node scripts/health-check.mjs",
     "smoke": "node deploy/staging/smoke-test.mjs",
+    "package:source": "node scripts/package-source.mjs",
+    "package:release": "pnpm build && node scripts/package-release.mjs",
     "maintenance:cleanup": "pnpm --filter @digitalscopelab/api-server exec tsx src/scripts/maintenance.ts --dry-run",
     "maintenance:cleanup:run": "pnpm --filter @digitalscopelab/api-server exec tsx src/scripts/maintenance.ts"
   },

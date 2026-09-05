@@ -24,15 +24,15 @@
 
 1. 停写：管理后台开启维护模式（业务 503，管理端点可用）
 2. `pm2 stop digitalscopelab-api`
-3. 找到备份：`ls -t <备份目录>/db-*.sql.gz | head -1`
+3. 找到备份：`ls -t <备份目录>/db-*.sqlite.gz | head -1`
 4. 恢复（备份是 .backup 快照的 gzip）：
    ```bash
-   gunzip -c db-<时间>.sql.gz > restored.db
+   gunzip -c db-<时间>.sqlite.gz > restored.db
    mv prisma/data/app.db prisma/data/app.db.broken
    mv restored.db prisma/data/app.db
    ```
 5. 校验：`sqlite3 prisma/data/app.db "PRAGMA integrity_check;"` → `ok`
-6. `pm2 start digitalscopelab/api` → `/health/ready` 通过 → 关闭维护模式
+6. `pm2 start digitalscopelab-api` → `/health/ready` 通过 → 关闭维护模式
 7. 事后：把 broken 文件异地保存排查根因，并在本文件记录事故
 
 ## 场景：回滚应用版本
@@ -41,7 +41,7 @@
 cd /opt/digitalscopelab
 git fetch --tags && git checkout <上一个 Tag>
 # 产物应随 Tag 提前构建上传（禁止生产机高内存构建）
-pm2 restart digitalscopelab/api --update-env
+pm2 restart digitalscopelab-api --update-env
 ```
 
 ## 场景：磁盘告警（20GB）

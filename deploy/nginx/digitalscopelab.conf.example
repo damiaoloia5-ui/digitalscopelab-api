@@ -1,12 +1,20 @@
 # ============================================================
-# DigitalScopeLab Nginx 参考配置（示例）
+# DigitalScopeLab Production Nginx 参考配置（真实域名版）
 #
 # 结构：三个前端静态站点 + API 反向代理。
 # 前端由 Nginx 直接提供 Vite 构建产物，仅 API 由 Node 进程承载
 # （生产服务器 1GB RAM 的内存约束）。
 #
-# 使用：替换域名为真实域名，放入 /etc/nginx/conf.d/，
-#       证书路径按 certbot/手动配置填写后 nginx -t && systemctl reload nginx。
+# 真实站点目录（与 scripts/package-release.mjs 的 bundle 布局一致）：
+#   主站        /var/www/digitalscopelab.com
+#   Diagram     /var/www/diagram
+#   Admin       /var/www/admin
+#   API 进程    /opt/digitalscopelab/api-server（PM2: digitalscopelab-api）
+#
+# 注意：
+#   - panel.* 与 tools.* 已有独立配置（现有服务），本文件只声明显式
+#     server_name，不含 default_server / catch-all / 通配符，不会影响它们；
+#   - 域名以 digitalscopelab.com 为准；证书路径按 certbot 填写。
 # ============================================================
 
 upstream digitalscopelab_api {
@@ -14,12 +22,26 @@ upstream digitalscopelab_api {
     keepalive 16;
 }
 
-# ---------- 通用安全头与压缩（各 server 复用请提取为 include 片段） ----------
+# ---------- HTTP → HTTPS + www → 主域 跳转（显式 server_name，不抢 panel/tools） ----------
+server {
+    listen 80;
+    server_name digitalscopelab.com www.digitalscopelab.com;
+    location /.well-known/acme-challenge/ { root /var/www/certbot; }
+    location / { return 301 https://digitalscopelab.com$request_uri; }
+}
+server {
+    listen 443 ssl http2;
+    server_name www.digitalscopelab.com;
+    # ssl_certificate     /etc/letsencrypt/live/digitalscopelab.com/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/digitalscopelab.com/privkey.pem;
+    return 301 https://digitalscopelab.com$request_uri;
+}
+
 
 # ---------- 主站 ----------
 server {
     listen 80;
-    server_name digitalscopelab.example;
+    server_name digitalscopelab.com; # www 跳转见下方 80 块
 
     # ACME HTTP-01 验证预留
     location /.well-known/acme-challenge/ { root /var/www/certbot; }
@@ -29,10 +51,10 @@ server {
 
 server {
     listen 443 ssl http2;
-    server_name digitalscopelab.example;
+    server_name digitalscopelab.com; # www 跳转见下方 80 块
 
-    # ssl_certificate     /etc/letsencrypt/live/digitalscopelab.example/fullchain.pem;
-    # ssl_certificate_key /etc/letsencrypt/live/digitalscopelab.example/privkey.pem;
+    # ssl_certificate     /etc/letsencrypt/live/digitalscopelab.com/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/digitalscopelab.com/privkey.pem;
 
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     add_header X-Content-Type-Options "nosniff" always;
@@ -43,7 +65,7 @@ server {
     gzip_types text/plain text/css application/json application/javascript image/svg+xml;
     gzip_min_length 1024;
 
-    root /var/www/digitalscopelab/main-web;
+    root /var/www/digitalscopelab.com;
     index index.html;
 
     # 带内容哈希的静态资源长缓存
@@ -72,16 +94,16 @@ server {
 # ---------- DigitalScope Diagram ----------
 server {
     listen 80;
-    server_name diagram.digitalscopelab.example;
+    server_name diagram.digitalscopelab.com;
     location / { return 301 https://$host$request_uri; }
 }
 
 server {
     listen 443 ssl http2;
-    server_name diagram.digitalscopelab.example;
+    server_name diagram.digitalscopelab.com;
 
-    # ssl_certificate     /etc/letsencrypt/live/diagram.digitalscopelab.example/fullchain.pem;
-    # ssl_certificate_key /etc/letsencrypt/live/diagram.digitalscopelab.example/privkey.pem;
+    # ssl_certificate     /etc/letsencrypt/live/diagram.digitalscopelab.com/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/diagram.digitalscopelab.com/privkey.pem;
 
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     add_header X-Content-Type-Options "nosniff" always;
@@ -90,7 +112,7 @@ server {
     gzip_types text/plain text/css application/json application/javascript image/svg+xml;
     gzip_min_length 1024;
 
-    root /var/www/digitalscopelab/diagram-web;
+    root /var/www/diagram;
     index index.html;
 
     location /assets/ {
@@ -106,16 +128,16 @@ server {
 # ---------- 管理后台（建议叠加访问来源限制） ----------
 server {
     listen 80;
-    server_name admin.digitalscopelab.example;
+    server_name admin.digitalscopelab.com;
     location / { return 301 https://$host$request_uri; }
 }
 
 server {
     listen 443 ssl http2;
-    server_name admin.digitalscopelab.example;
+    server_name admin.digitalscopelab.com;
 
-    # ssl_certificate     /etc/letsencrypt/live/admin.digitalscopelab.example/fullchain.pem;
-    # ssl_certificate_key /etc/letsencrypt/live/admin.digitalscopelab.example/privkey.pem;
+    # ssl_certificate     /etc/letsencrypt/live/admin.digitalscopelab.com/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/admin.digitalscopelab.com/privkey.pem;
 
     # 内部系统：按需限制来源 IP / 走 VPN 出口
     # allow 1.2.3.4;
@@ -124,7 +146,7 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Robots-Tag "noindex, nofollow" always;
 
-    root /var/www/digitalscopelab/admin-web;
+    root /var/www/admin;
     index index.html;
 
     location /assets/ {
@@ -140,16 +162,16 @@ server {
 # ---------- API（如单独域名部署） ----------
 server {
     listen 80;
-    server_name api.digitalscopelab.example;
+    server_name api.digitalscopelab.com;
     location / { return 301 https://$host$request_uri; }
 }
 
 server {
     listen 443 ssl http2;
-    server_name api.digitalscopelab.example;
+    server_name api.digitalscopelab.com;
 
-    # ssl_certificate     /etc/letsencrypt/live/api.digitalscopelab.example/fullchain.pem;
-    # ssl_certificate_key /etc/letsencrypt/live/api.digitalscopelab.example/privkey.pem;
+    # ssl_certificate     /etc/letsencrypt/live/api.digitalscopelab.com/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/api.digitalscopelab.com/privkey.pem;
 
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     add_header X-Content-Type-Options "nosniff" always;

@@ -228,3 +228,9 @@
 - **主要完成**：optionalAuth 中间件（游客放行、登录用户关联 userId，analytics 实测两者分支）；事件级 props 白名单（每类型仅允许键，字符串截断 64，sql/email/phone 等绝不落库，实测仅白名单键保留）；聚合 SQL 化下推（`substr(datetime(createdAt/1000,'unixepoch'),1,10)` 分组——Prisma 以 epoch 毫秒整数存 DATETIME，实测字符串比较恒假已修复为 epoch 比较）；Admin：最后活跃管理员封禁保护（ConflictError）+ 管理员自封禁保护；配置键白名单（maintenanceMode/siteNotice + 值 schema 校验）；/admin/* 全部 `Cache-Control: no-store`；维护模式变更即时失效（配置 PUT 主动 resetMaintenanceCache，实测 503 立即生效）。视口落盘与草稿清除已在 R5 顺带完成（exportJson 写回当前 notation 视口、discardDraft 清 IndexedDB）。
 - **测试结果**：8 项新测试（optionalAuth 关联/props 白名单/UTC 日聚合/自封禁/多管理员不误伤/no-store/配置白名单/维护模式即时生效）；verify 全绿（278 测试 / 4 构建）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · R9 — 发布打包与部署准备
+
+- **主要完成**：`package:source`（296KB / 262 文件；排除 node_modules/dist/.env*/DB/备份/日志/缓存/.git/releases/.vscode.zip；密钥安全检查：env 文件、私钥命名、硬编码 Secret 模式（白名单已知开发占位值）命中即失败）；`package:release`（1.65MB：api-server dist+migrations+schema+data 占位+package.json、三 Web dist、运维脚本、PM2 配置、RUNBOOK、VERSION.json+RESTORE.md 迁移说明）；备份产物扩展名修正 `.sql.gz` → `.sqlite.gz`（二进制快照语义；脚本/RUNBOOK/演练全链更新并实测）；Nginx 配置切换真实域名与真实目录（/var/www/digitalscopelab.com、/var/www/diagram、/var/www/admin；api.digitalscopelab.com 独立 server；www→主域跳转；显式 server_name 不含 default_server/catch-all/通配符——不影响既有 panel._/tools._）；PM2 cwd → /opt/digitalscopelab/api-server；RUNBOOK app name 统一 digitalscopelab-api；env 加载策略文档统一（服务器固定 .env，消除 .env.staging 歧义）；源码仓无 .example 域名残留（frontend/build artifacts 已重验）。
+- **测试结果**：source/release 双打包实测（含敏感内容抽查 0 命中）；备份→恢复演练（.sqlite.gz）实测 ok；verify 全绿（278 测试 / 4 构建）。
+- **Commit**：见 git log。
