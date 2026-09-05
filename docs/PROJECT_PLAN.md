@@ -284,6 +284,43 @@ DiagramDocument ──► 自动布局 / 导出
 
 支付与会员（Pro/高级导出/云端额度/历史版本/AI 额度等商业化能力，需商业决策）、真实短信/微信/邮件 Provider 接入（需 Credentials）、AI 需求→图、Java→UML 类图、代码→流程图、需求→用例/时序图、软件工程项目级图推荐（Project→多 Diagram 的智能建议）、DigitalScope Tools 轻量工具站（JSON/Base64/时间戳等，SEO 引流）、status.digitalscopelab 服务状态页、account 独立二级域名应用、实时多人协作、社区（作品分享/讨论，后期）、模板市场、团队协作、移动端深度优化、E2E 自动化（Playwright）、CI 流水线、TS7/ESLint10/Vitest5 工具链升级、导出 PDF、对象存储（大文件需求出现时）。
 
+---
+
+# 第二轮：Pre-Staging Hardening + Product Capability Upgrade（v0.10.0-rc.1）
+
+> 目标：修复审查确认的全部源码问题，新增陈氏 ER 图正式产品能力，完成关系型 ER 的布局/路由/导出/语义增强，达到「本地就绪可进腾讯云 Staging」。**本轮不连接任何服务器、不部署、不 push。**
+
+- **计划版本**：2.0（2026-09-05 制定，基于 R0 全仓审查）
+- **目标版本**：0.10.0-rc.1
+
+## R0 审查结论（全部经源码逐项验证）
+
+确认存在：命令栈 `size` 为创建时冻结值；`removeFieldCommand.revert` 从已删除文档查找字段必然失效；`migrateDocument` 为恒等空转；普通 `KEY` 被误判 UNIQUE；BIND 用途验证码可未登录发送；验证码先建库后发送且失败不清理；微信票据登录后未消费可重放；会话每个请求写 `lastSeenAt`；analytics 相对端点在生产打到页面域；analytics 路由无 optionalAuth（userId 恒空）；`groupBy(type, createdAt)` 高基数聚合；`BODY_LIMIT 1mb` 小于文档 2MB 上限（倒挂）；viewport 从不写回保存/草稿/导出；忽略草稿未清 IndexedDB；导出丢 parallel laneIndex；边路由 H-V-H 无避障且 O(E×N)、自环穿过自身；`.example` 域名硬编码于 sitemap/index.html/canonical；备份产物为二进制快照却命名 `.sql.gz`；Prisma CLI 仅 devDeps（生产 `migrate deploy` 断链）；Admin config 接受任意键；`PASSWORD` purpose 定义但不可达；ALTER TABLE 不支持；无关系语义（基数/参与/名称）；无 Chen。Provider 直接绑定 Mock 实例。
+
+未确认/不成立：无（以上全部命中）。
+
+## 阶段划分（依赖有序）
+
+| Phase | 名称                                                                                                        | 依赖  | 状态 |
+| ----- | ----------------------------------------------------------------------------------------------------------- | ----- | ---- |
+| R1    | 生产配置统一（API Base/Site URL/analytics 端点/域名策略）                                                   | R0    | ⬜   |
+| R2    | 认证与 Provider 加固（选择器/生产守卫/验证码/票据防重放/会话节流）                                          | R0    | ⬜   |
+| R3    | 数据生命周期与 SQLite 加固（retention/维护脚本/WAL/聚合 SQL 化/体积对齐）                                   | R2    | ⬜   |
+| R4    | SQL Parser 与 ER 语义（index 修复/ALTER TABLE/复合 FK/重复告警/基数与参与推断）                             | R0    | ⬜   |
+| R5    | DiagramDocument v2（语义模型 + 双视图状态 + v1→v2 迁移 + 命令栈修复）                                       | R4    | ⬜   |
+| R6    | 关系型渲染加固（几何索引/避障正交路由/自环/基数标签/导出一致与防裁）                                        | R5    | ⬜   |
+| R7    | 陈氏 ER 图（语义投影/关联表检测/布局/渲染/编辑/导出/视图切换）                                              | R5    | ⬜   |
+| R8    | Analytics/SEO/隐私/Admin 保护（optionalAuth/props 白名单/最后管理员/配置白名单/no-store/草稿清除/视口落盘） | R1,R3 | ⬜   |
+| R9    | 发布打包与部署准备（源码/发布包脚本+密钥安全检查/备份后缀/迁移链路/PM2/Nginx 真实域名/文档一致）            | R1-R8 | ⬜   |
+| R10   | 全量回归（Clean Install/新鲜迁移/生产级构建与产物检查/浏览器验收全流程/DoD/Tag v0.10.0-rc.1）               | 全部  | ⬜   |
+
+## 不变量
+
+- DiagramDocument v2：一份 ER 语义数据 + 两种 notation 视图（Relational/Chen 各自布局与视口），语义编辑双向同步，v1 云端数据无损迁移（ADR-008）
+- Production 禁止 Mock Provider 静默运行；无 Credentials 时对应登录方式显式 disabled
+- 20GB/1GB 约束不变：不引入 Redis/ES/MQ/K8s/SSR；单 Node 进程 + Nginx 静态
+- 每阶段全门禁（format/lint/typecheck/test/build）失败即停
+
 ## 16. 文档地图
 
 | 文档                 | 更新时机                                                              |
