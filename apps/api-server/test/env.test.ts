@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { EnvValidationError, parseAndValidateEnv } from '../src/config/env'
 
 const base = { DATABASE_URL: 'file:./data/test.db' }
+const realPepper = 'unit-test-pepper-0123456789abcdef'
 
 describe('parseAndValidateEnv', () => {
   it('开发环境提供合理缺省值', () => {
@@ -36,6 +37,7 @@ describe('parseAndValidateEnv', () => {
       ...base,
       NODE_ENV: 'production',
       CORS_ORIGINS: 'https://main.example.com, https://diagram.example.com',
+      AUTH_PEPPER: realPepper,
     })
 
     expect(env.isProductionLike).toBe(true)
@@ -49,10 +51,17 @@ describe('parseAndValidateEnv', () => {
       ...base,
       NODE_ENV: 'staging',
       CORS_ORIGINS: 'https://staging.example.com',
+      AUTH_PEPPER: realPepper,
       STACK_IN_LOGS: 'true',
     })
 
     expect(env.enableStackLogs).toBe(true)
+  })
+
+  it('production 使用默认胡椒值时拒绝启动', () => {
+    expect(() =>
+      parseAndValidateEnv({ ...base, NODE_ENV: 'production', CORS_ORIGINS: 'https://a.com' }),
+    ).toThrow(EnvValidationError)
   })
 
   it('缺少 DATABASE_URL 时拒绝启动', () => {

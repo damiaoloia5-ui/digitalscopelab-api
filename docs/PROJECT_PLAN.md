@@ -3,7 +3,7 @@
 > 本文件是整个项目的核心执行计划。每个 Phase 开工前必须阅读对应章节，完成后必须更新其状态。
 > 规则：文档驱动开发、阶段失败即停、禁止跳过验证、禁止自动 git push、禁止范围蔓延。
 
-- **计划版本**：1.0（2026-09-05 制定）
+- **计划版本**：1.1（2026-09-05 制定，同日补充产品方向输入）
 - **当前版本**：0.1.0（未发布；首个 Production Release 计划为 0.9.0）
 - **维护规则**：阶段状态变化、范围调整、依赖变化时立即更新本文件
 
@@ -11,11 +11,11 @@
 
 ## 1. 项目概述
 
-**DigitalScopeLab** 是一个面向软件工程师的数字图表工具平台（个人商业项目，长期运营）。
+**DigitalScopeLab** 是一个个人开发者商业产品矩阵 / 数字实验室（长期运营的商业项目，非纯公益）。主域名承担品牌主页、个人开发者介绍、产品矩阵展示、全部商业产品入口与产品动态；各核心产品以二级域名运行（diagram / tools / ai / community / account / admin / api / status，仅在进入对应阶段时创建）。整个生态共享：统一品牌、统一账户与用户身份、统一会员/订单体系（后续版本）、统一后台、统一 API 基础设施、统一设计语言——不为每个工具重复开发登录、支付、后台、账户。
 
-**DigitalScope Diagram** 是首款核心产品：软件工程图在线生成与编辑器。**第一款核心工具是 SQL → ER Diagram**：粘贴 MySQL 建表语句，自动生成实体关系图，可编辑、可布局、可导出，游客即可使用，登录后云端保存。
+**DigitalScope Diagram** 是首款核心商业产品：**面向软件工程/计算机相关专业学生与开发者的专业图生成与编辑平台**，不是空白画布工具，也不是 draw.io/ProcessOn 克隆。它解决的是"用户知道需要一张专业图，但不知道怎么正确画"——围绕自动理解、自动生成、自动布局、自动整理、专业规范、可编辑、高质量导出构建竞争力，其中**生成结果的可读性与布局质量是核心产品力**。**首发只做 SQL → ER Diagram 并做到成熟**；Java→UML、需求→用例/时序、代码→流程图等属于后续阶段（数据模型已预留）。工作台采用任务导向入口（用户先选择"我要生成什么"），长期支撑"一个项目 → 多张专业图"的软件工程辅助方向。
 
-**目标用户**：中文环境的学生、后端开发者和数据库设计者——需要快速把已有 SQL 结构变成可读、可交付的 ER 图，而不是手动画表。
+**目标用户**：中国计算机相关专业学生（软工/计科/物联网/网工/数科/AI），典型场景是课程设计、数据库作业、软件工程实验、Web/Java 课设、毕业设计；兼顾普通开发者与独立开发者快速出图的需求。
 
 **本计划的目标版本**：一个可以正式上线运营的 DigitalScopeLab（主站 + Diagram 工具 + 账户体系 + 云端项目 + 基础 Admin + 部署与备份方案）。
 
@@ -45,6 +45,12 @@
 **本版本不做**：社区/论坛/评论、私聊群聊、WebSocket 实时协作、AI 生成图、完整 AI 平台、企业协作与组织、手机 App、小程序、广告系统、大规模对象存储、微服务、Kubernetes、支付与会员（推迟，见第 1 节理由）。
 
 **外部服务策略**：腾讯云短信、微信开放平台、邮件服务在无 Credentials 时一律 Provider Interface + Mock/Adapter 开发，禁止伪装已真实接入，禁止硬编码 Key。
+
+## 3.5 首版优先级（长期遵守，不可倒置）
+
+1. 核心工具体验（SQL→ER 真的好用） 2. 数据安全和稳定 3. 游客体验 4. 账户和云端保存 5. SEO 6. 后台运营 7. 商业化能力 8. 更多工具 9. 社区。
+
+商业飞轮：搜索引擎 → 免费工具 → 首次使用 → 注册 → 云端保存 → 重复使用 → 更多产品 → 部分付费。免费核心工具是流量入口而非成本。产品成功早期看漏斗：打开 → 成功生成 → 完成导出 → 保存项目 → 二次回访 → 自然搜索进入（P11 事件统计以此为指标设计）。
 
 ## 4. 阶段总览与依赖
 
@@ -86,6 +92,9 @@ DiagramDocument ──► 自动布局 / 导出
 6. **迁移友好**：SQLite + Prisma，但禁止 SQLite 专属语法与 Prisma 不支持 SQLite 的特性（enum→String + 应用层联合类型）；每次 Schema Change 走 migration + 文档 + 测试。
 7. **简单稳定**：单 Node 进程 + 静态前端 + Nginx + PM2；不引入 Redis/ES/K8s/本地模型。
 8. **文档驱动**：每阶段同步更新 PROJECT_PLAN / ARCHITECTURE / API / DATABASE / SECURITY / DEVELOPMENT + DEVLOG。
+9. **生态共享**：新能力默认进入统一基础设施（api-server 模块、packages/*），而不是各产品私建；账户中心当前寄居于 diagram-web，未来独立为 account 应用时只迁 UI 不动领域层。
+10. **信息密度分层**：主站重品牌与转化、编辑器重效率（功能效率 > 营销视觉，常用能力不深藏）、Admin 重数据与运营密度；三应用共享品牌语言但布局各自合理。
+11. **SEO 内建**：面向搜索意图设计 URL 与页面信息（如工具页独立入口 /sql-to-er-diagram），从 P5 起页面即带正确 title/description/语义结构，P11 完成 sitemap/OG 等全集；不为 SEO 引入 SSR/CMS。
 
 ## 6. 核心设计决策（详见 docs/decisions/）
 
@@ -206,7 +215,7 @@ DiagramDocument ──► 自动布局 / 导出
 ### Phase 5 — ER 渲染器与游客工作台
 
 - **目标**：SVG 渲染 DiagramDocument；游客完整走通 输入 SQL → 生成 → 查看。
-- **范围**：SVG 画布组件（viewBox 变换实现 zoom/pan/fit-view、滚轮缩放、空格/中键/空白拖拽平移）；ER 实体节点（表头+字段行，PK/FK/唯一/可空徽标，中英文字体测量）；关系边（正交折线路由 + 端点锚定 + 箭头/鸦脚标记）；工作台页面（左：SQL 输入+解析按钮+错误列表；右：画布）；解析错误行内提示（行列定位）；工具页全新视觉设计（替换 P0 占位页，编辑器三栏可折叠）；Pinia 编辑器 store。
+- **范围**：SVG 画布组件（viewBox 变换实现 zoom/pan/fit-view、滚轮缩放、空格/中键/空白拖拽平移）；ER 实体节点（表头+字段行，PK/FK/唯一/可空徽标，中英文字体测量）；关系边（正交折线路由 + 端点锚定 + 箭头/鸦脚标记）；**任务导向入口页**（选择"SQL → ER 图"进入工作区，为未来更多生成任务预留结构）；工作台页面（左：SQL 输入+解析按钮+错误列表；右：画布）；解析错误行内提示（行列定位）；工具页全新视觉设计（替换 P0 占位页，编辑器效率优先、三栏可折叠）；Pinia 编辑器 store；**面向搜索意图的路由与 metadata**（/sql-to-er-diagram 独立入口、title/description 含目标关键词）。
 - **前端**：diagram-web 主体重做。**数据库/API**：无。
 - **测试**：渲染挂载冒烟（必要时 happy-dom）；浏览器人工验收（见 DEVLOG）。
 - **验收**：浏览器实际验证 渲染/缩放/平移/fit/错误提示/长文本/移动端可用。
@@ -246,7 +255,7 @@ DiagramDocument ──► 自动布局 / 导出
 
 ### Phase 11 — 数据统计与 SEO
 
-- **范围**：AnalyticsEvent 表 + 批量上报 API（节流/校验/限流）；客户端 tracker（页面访问、parse_success/failure、diagram_generated、export_png/svg/json、save_project、login_success）；main-web/diagram-web SEO（每路由 title/description/canonical/OG 动态注入、robots.txt、sitemap.xml、语义 HTML）；Admin 统计页（轻量 SVG 图）。
+- **范围**：AnalyticsEvent 表 + 批量上报 API（节流/校验/限流）；客户端 tracker（页面访问、parse_success/failure、diagram_generated、export_png/svg/json、save_project、login_success）——事件设计服务于漏斗指标（打开→生成→导出→保存→回访）；main-web/diagram-web SEO（每路由 title/description/canonical/OG 动态注入、robots.txt、sitemap.xml、语义 HTML、面向"SQL 在线生成 ER 图/课设/毕业设计"等真实搜索意图的入口页文案）；Admin 统计页（轻量 SVG 图）。
 - **测试**：上报校验/限流集成测试；sitemap/robots 可达。
 - **验收**：浏览器验收 + Lighthouse 级别人工检查（无工具时以 HTML 审查代替）。
 
@@ -273,7 +282,7 @@ DiagramDocument ──► 自动布局 / 导出
 
 ## 15. Backlog / Future（不属本版本）
 
-支付与会员（套餐设计需商业决策）、真实短信/微信/邮件 Provider 接入（需 Credentials）、AI 需求→图、实时多人协作、社区、更多图类型（UML/时序/流程图——Document 已预留 type）、模板市场、团队协作、移动端适配深度优化、E2E 自动化（Playwright）、CI 流水线、TS7/ESLint10/Vitest5 工具链升级、导出 PDF。
+支付与会员（Pro/高级导出/云端额度/历史版本/AI 额度等商业化能力，需商业决策）、真实短信/微信/邮件 Provider 接入（需 Credentials）、AI 需求→图、Java→UML 类图、代码→流程图、需求→用例/时序图、软件工程项目级图推荐（Project→多 Diagram 的智能建议）、DigitalScope Tools 轻量工具站（JSON/Base64/时间戳等，SEO 引流）、status.digitalscopelab 服务状态页、account 独立二级域名应用、实时多人协作、社区（作品分享/讨论，后期）、模板市场、团队协作、移动端深度优化、E2E 自动化（Playwright）、CI 流水线、TS7/ESLint10/Vitest5 工具链升级、导出 PDF、对象存储（大文件需求出现时）。
 
 ## 16. 文档地图
 

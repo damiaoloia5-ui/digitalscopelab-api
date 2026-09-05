@@ -4,6 +4,7 @@ import { APP_VERSION } from '@digitalscopelab/config'
 
 import { getEnv } from '../config/env'
 import { sendSuccess } from '../lib/response'
+import { authRouter } from '../modules/auth/auth.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
 
@@ -24,9 +25,16 @@ apiV1Router.get('/', (_req, res) => {
       { method: 'GET', path: '/api/v1/health', summary: '健康检查（存活）' },
       { method: 'GET', path: '/api/v1/health/ready', summary: '健康检查（就绪，含数据库状态）' },
       { method: 'GET', path: '/api/v1/system/info', summary: '系统信息' },
+      { method: 'POST', path: '/api/v1/auth/sms/send', summary: '发送短信登录验证码' },
+      { method: 'POST', path: '/api/v1/auth/sms/login', summary: '手机验证码登录（自动注册）' },
+      { method: 'POST', path: '/api/v1/auth/password/login', summary: '手机号密码登录' },
+      { method: 'PUT', path: '/api/v1/auth/password', summary: '设置/修改密码（需登录）' },
+      { method: 'GET', path: '/api/v1/auth/me', summary: '当前用户信息（需登录）' },
+      { method: 'POST', path: '/api/v1/auth/logout', summary: '退出登录（需登录）' },
     ],
   })
 })
 
 apiV1Router.use('/health', healthRouter)
 apiV1Router.use('/system', systemRouter)
+apiV1Router.use('/auth', authRouter)

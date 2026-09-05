@@ -1,11 +1,10 @@
-// DigitalScopeLab 统一 API 服务数据库（P0 · 最小 Schema）
+// DigitalScopeLab 统一 API 服务数据库
 //
-// P0 阶段不包含任何业务模型：用户、项目、图表等模型将随对应阶段
-// 在此追加，并通过 prisma migrate 管理。
-//
+// 模型演进记录见 docs/DATABASE.md。
 // 约定：
-// - 业务代码不写 SQLite 专属逻辑，保证后续可平滑迁移 PostgreSQL / MySQL；
-// - 结构变更一律通过 prisma migrate 生成迁移，禁止手工改库。
+// - 枚举不使用 Prisma enum（SQLite 不支持），一律 String + 应用层常量联合类型；
+// - JSON 一律 TEXT，由应用层 zod 在边界校验；
+// - 不使用外键级联删除，删除语义由应用层显式处理（迁移 PG/MySQL 友好）。
 
 generator client {
   provider = "prisma-client-js"
@@ -14,4 +13,69 @@ generator client {
 datasource db {
   provider = "sqlite"
   url      = env("DATABASE_URL")
+}
+
+/// 账户主体（唯一用户实体）。登录身份见 AuthIdentity（ADR-003）。
+model User {
+  id          String         @id @default(cuid())
+  displayName String?
+  /// USER | ADMIN（应用层 UserRole）
+  role        String         @default("USER")
+  /// ACTIVE | BANNED
+  status      String         @default("ACTIVE")
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  identities  AuthIdentity[]
+  sessions    Session[]
+}
+
+/// 登录身份：手机号 / 微信 / 邮箱，N:1 挂在 User 下，(provider, identifier) 唯一。
+model AuthIdentity {
+  id             String    @id @default(cuid())
+  userId         String
+  /// PHONE | WECHAT | EMAIL
+  provider       String
+  /// 手机号 / openid / 邮箱（原始值存储，展示层一律脱敏）
+  identifier     String
+  /// 仅 PHONE 使用（手机号 + 密码登录），argon2id
+  credentialHash String?
+  verifiedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  user           User      @relation(fields: [userId], references: [id])
+
+  @@unique([provider, identifier])
+  @@index([userId])
+}
+
+/// 服务端会话（ADR-005）：库存 token 哈希，可撤销；Cookie 携带原始 token。
+model Session {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique
+  userId     String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+/// 验证码（短信/邮箱）：sha256+PEPPER 哈希存储，一次性，带尝试计数与滥用防护字段。
+model VerificationCode {
+  id         String    @id @default(cuid())
+  /// SMS | EMAIL
+  channel    String
+  /// 手机号 / 邮箱
+  target     String
+  /// LOGIN | PASSWORD | BIND
+  purpose    String
+  codeHash   String
+  requestIp  String?
+  expiresAt  DateTime
+  consumedAt DateTime?
+  attempts   Int       @default(0)
+  createdAt  DateTime  @default(now())
+
+  @@index([channel, target, purpose, createdAt])
+  @@index([requestIp, createdAt])
 }

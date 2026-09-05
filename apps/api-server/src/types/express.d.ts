@@ -3,7 +3,8 @@ import 'express'
 /**
  * Express Request 类型扩展：
  * - requestId：请求 ID 中间件写入的唯一请求标识；
- * - validated：validate 中间件写入的校验后的 body / query / params。
+ * - validated：validate 中间件写入的校验后的 body / query / params；
+ * - user / sessionToken：requireAuth / requireAdmin 中间件注入的当前用户。
  */
 
 export interface ValidatedRequestData {
@@ -12,9 +13,16 @@ export interface ValidatedRequestData {
   params?: unknown
 }
 
+export interface RequestUser {
+  id: string
+  role: string
+}
+
 declare module 'express-serve-static-core' {
   interface Request {
     requestId: string
     validated?: ValidatedRequestData
+    user?: RequestUser
+    sessionToken?: string
   }
 }

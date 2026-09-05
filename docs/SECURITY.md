@@ -34,6 +34,14 @@
 - 优雅退出（SIGINT/SIGTERM → 关 HTTP → 断开数据库），避免请求被硬切断
 - `uncaughtException` 记录后退出，交由 PM2 拉起
 
+### 认证（P1 已落地）
+
+- 密码：argon2id（m=19456 KiB, t=2, p=1，@node-rs/argon2），仅 PHONE 身份可设密码；规则 8-128 位含字母与数字
+- 验证码：sha256(channel:target:code:AUTH_PEPPER) 哈希存储；5 分钟过期；一次性消费；单码 5 次尝试上限；同目标 60s 冷却、24h 10 条上限；同 IP 1h 20 条上限；AUTH_PEPPER 在 staging/production 必须为 16+ 位真实随机值（缺省开发值会被拒绝启动）
+- 会话：服务端 Session 表（可撤销、可登出）+ HttpOnly Cookie（SameSite=Lax，staging/production 加 Secure；跨子域同站请求携带、跨站请求阻断，天然缓解 CSRF）
+- 暴力破解：密码登录连续失败 5 次锁定 15 分钟（进程内计数，单进程部署；P12 复核持久化需求）
+- 隐私：手机号在日志、API 响应、身份列表中一律 `138****5678` 脱敏；邮箱同理
+
 ## 既定策略（随对应阶段落地）
 
 | 事项        | 计划                                                                            |

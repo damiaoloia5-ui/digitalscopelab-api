@@ -1,0 +1,308 @@
+import { maskEmail, maskPhone } from '@digitalscopelab/utils'
+import type { AuthProvider, PublicIdentity, PublicUser } from '@digitalscopelab/types'
+
+import { getEnv } from '../../config/env'
+import { randomSixDigitCode, sha256Hex } from '../../lib/crypto'
+import { hashPassword, verifyPassword } from '../../lib/password'
+import { prisma } from '../../lib/prisma'
+import { AuthenticationError, RateLimitError } from '../../lib/errors'
+import type { OutboxMessage } from './auth.providers'
+import { emailProvider, smsProvider } from './auth.providers'
+import {
+  CODE_MAX_ATTEMPTS,
+  IP_HOURLY_LIMIT,
+  SEND_COOLDOWN_MS,
+  TARGET_DAILY_LIMIT,
+  VERIFICATION_CODE_TTL_SECONDS,
+} from './auth.policy'
+
+/**
+ * 认证领域服务：验证码、登录、账户查询。
+ * 所有时间敏感逻辑接受可选 now 注入，保证策略测试确定性。
+ */
+
+export type VerificationChannel = 'SMS' | 'EMAIL'
+export type VerificationPurpose = 'LOGIN' | 'PASSWORD' | 'BIND'
+
+export interface SendCodeInput {
+  channel: VerificationChannel
+  target: string
+  purpose: VerificationPurpose
+  requestIp?: string
+  now?: Date
+}
+
+export interface SendCodeResult {
+  expiresInSeconds: number
+  resendAfterSeconds: number
+}
+
+function hashCode(channel: string, target: string, code: string): string {
+  return sha256Hex(`${channel}:${target}:${code}:${getEnv().authPepper}`)
+}
+
+export async function sendVerificationCode(input: SendCodeInput): Promise<SendCodeResult> {
+  const now = input.now ?? new Date()
+
+  // 冷却：同一目标 60s 内只允许一条
+  const recent = await prisma.verificationCode.findFirst({
+    where: {
+      channel: input.channel,
+      target: input.target,
+      createdAt: { gte: new Date(now.getTime() - SEND_COOLDOWN_MS) },
+    },
+    orderBy: { createdAt: 'desc' },
+  })
+  if (recent !== null) {
+    throw new RateLimitError('发送过于频繁，请稍后重试')
+  }
+
+  // 同一目标 24h 上限
+  const targetCount = await prisma.verificationCode.count({
+    where: {
+      channel: input.channel,
+      target: input.target,
+      createdAt: { gte: new Date(now.getTime() - 24 * 3_600_000) },
+    },
+  })
+  if (targetCount >= TARGET_DAILY_LIMIT) {
+    throw new RateLimitError('该账号今日验证码发送次数已达上限')
+  }
+
+  // 同一 IP 1h 上限
+  if (input.requestIp !== undefined) {
+    const ipCount = await prisma.verificationCode.count({
+      where: {
+        requestIp: input.requestIp,
+        createdAt: { gte: new Date(now.getTime() - 3_600_000) },
+      },
+    })
+    if (ipCount >= IP_HOURLY_LIMIT) {
+      throw new RateLimitError('当前网络环境请求过于频繁，请稍后重试')
+    }
+  }
+
+  const code = randomSixDigitCode()
+  await prisma.verificationCode.create({
+    data: {
+      channel: input.channel,
+      target: input.target,
+      purpose: input.purpose,
+      codeHash: hashCode(input.channel, input.target, code),
+      requestIp: input.requestIp,
+      // 显式使用注入时钟，保证冷却/限额统计与业务时间一致
+      createdAt: now,
+      expiresAt: new Date(now.getTime() + VERIFICATION_CODE_TTL_SECONDS * 1000),
+    },
+  })
+
+  if (input.channel === 'SMS') {
+    await smsProvider.sendLoginCode(input.target, code)
+  } else {
+    await emailProvider.sendVerificationCode(input.target, code)
+  }
+
+  return {
+    expiresInSeconds: VERIFICATION_CODE_TTL_SECONDS,
+    resendAfterSeconds: Math.ceil(SEND_COOLDOWN_MS / 1000),
+  }
+}
+
+export interface VerifyCodeInput {
+  channel: VerificationChannel
+  target: string
+  purpose: VerificationPurpose
+  code: string
+  now?: Date
+}
+
+/** 校验并消费验证码；失败原因统一为宽泛文案，避免账号枚举 */
+export async function verifyCode(input: VerifyCodeInput): Promise<void> {
+  const now = input.now ?? new Date()
+
+  const record = await prisma.verificationCode.findFirst({
+    where: {
+      channel: input.channel,
+      target: input.target,
+      purpose: input.purpose,
+      consumedAt: null,
+    },
+    orderBy: { createdAt: 'desc' },
+  })
+
+  if (record === null || record.expiresAt.getTime() <= now.getTime()) {
+    throw new AuthenticationError('验证码错误或已过期')
+  }
+  if (record.attempts >= CODE_MAX_ATTEMPTS) {
+    throw new AuthenticationError('验证码尝试次数过多，请重新获取')
+  }
+  if (hashCode(input.channel, input.target, input.code) !== record.codeHash) {
+    await prisma.verificationCode.update({
+      where: { id: record.id },
+      data: { attempts: { increment: 1 } },
+    })
+    throw new AuthenticationError('验证码错误或已过期')
+  }
+
+  await prisma.verificationCode.update({
+    where: { id: record.id },
+    data: { consumedAt: now },
+  })
+}
+
+export interface UserWithIdentities {
+  id: string
+  displayName: string | null
+  role: string
+  status: string
+  createdAt: Date
+  identities: Array<{
+    id: string
+    provider: string
+    identifier: string
+    credentialHash: string | null
+    verifiedAt: Date | null
+    createdAt: Date
+  }>
+}
+
+/** 手机验证码登录：身份不存在则自动创建账户（首登即注册） */
+export async function loginByPhoneWithCode(
+  phone: string,
+  code: string,
+  now?: Date,
+): Promise<UserWithIdentities> {
+  await verifyCode({ channel: 'SMS', target: phone, purpose: 'LOGIN', code, now })
+
+  const existing = await findUserByPhone(phone)
+  if (existing !== null) {
+    assertUserActive(existing)
+    return existing
+  }
+
+  const user = await prisma.user.create({
+    data: {
+      displayName: `用户${phone.slice(-4)}`,
+      identities: {
+        create: { provider: 'PHONE', identifier: phone, verifiedAt: now ?? new Date() },
+      },
+    },
+    include: { identities: true },
+  })
+  return user
+}
+
+/** 手机号 + 密码登录（密码校验由路由层配合 LoginGuard 执行） */
+export async function findUserByPhone(phone: string): Promise<UserWithIdentities | null> {
+  const identity = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'PHONE', identifier: phone } },
+    include: { user: { include: { identities: true } } },
+  })
+  return identity?.user ?? null
+}
+
+export async function verifyPasswordForUser(
+  user: UserWithIdentities,
+  phone: string,
+  password: string,
+): Promise<boolean> {
+  const identity = user.identities.find(
+    (item) => item.provider === 'PHONE' && item.identifier === phone,
+  )
+  if (identity?.credentialHash === undefined || identity.credentialHash === null) return false
+  return verifyPassword(identity.credentialHash, password)
+}
+
+export interface SetPasswordInput {
+  userId: string
+  newPassword: string
+  currentPassword?: string
+  smsCode?: string
+}
+
+/** 设置/修改密码：已有密码必须校验旧密码；首次设置必须通过短信验证码 */
+export async function setPassword(input: SetPasswordInput): Promise<void> {
+  const user = await prisma.user.findUnique({
+    where: { id: input.userId },
+    include: { identities: true },
+  })
+  if (user === null) throw new AuthenticationError()
+
+  const phoneIdentity = user.identities.find((item) => item.provider === 'PHONE')
+  if (phoneIdentity === undefined) {
+    throw new AuthenticationError('当前账户未绑定手机号，无法设置密码')
+  }
+
+  if (phoneIdentity.credentialHash !== null) {
+    if (input.currentPassword === undefined) {
+      throw new AuthenticationError('请提供当前密码')
+    }
+    const valid = await verifyPassword(phoneIdentity.credentialHash, input.currentPassword)
+    if (!valid) throw new AuthenticationError('当前密码不正确')
+  } else {
+    if (input.smsCode === undefined) {
+      throw new AuthenticationError('首次设置密码需要短信验证码')
+    }
+    await verifyCode({
+      channel: 'SMS',
+      target: phoneIdentity.identifier,
+      purpose: 'LOGIN',
+      code: input.smsCode,
+    })
+  }
+
+  await prisma.authIdentity.update({
+    where: { id: phoneIdentity.id },
+    data: { credentialHash: await hashPassword(input.newPassword) },
+  })
+}
+
+export function assertUserActive(user: { status: string }): void {
+  if (user.status !== 'ACTIVE') {
+    throw new AuthenticationError('账户已被禁用，请联系支持')
+  }
+}
+
+export function maskIdentifier(provider: string, identifier: string): string {
+  if (provider === 'PHONE') return maskPhone(identifier)
+  if (provider === 'EMAIL') return maskEmail(identifier)
+  // WECHAT openid 等长随机串：保留前 4 后 2
+  if (identifier.length > 8) return `${identifier.slice(0, 4)}****${identifier.slice(-2)}`
+  return '****'
+}
+
+export function toPublicUser(user: UserWithIdentities): PublicUser {
+  return {
+    id: user.id,
+    displayName: user.displayName,
+    role: user.role === 'ADMIN' ? 'ADMIN' : 'USER',
+    createdAt: user.createdAt.toISOString(),
+  }
+}
+
+export function toPublicIdentity(identity: {
+  id: string
+  provider: string
+  identifier: string
+  credentialHash: string | null
+  verifiedAt: Date | null
+}): PublicIdentity {
+  const provider: AuthProvider =
+    identity.provider === 'PHONE' ? 'PHONE' : identity.provider === 'EMAIL' ? 'EMAIL' : 'WECHAT'
+  return {
+    id: identity.id,
+    provider,
+    identifier: maskIdentifier(provider, identity.identifier),
+    hasPassword: identity.credentialHash !== null,
+    verifiedAt: identity.verifiedAt?.toISOString() ?? null,
+  }
+}
+
+/** 开发环境联调便利：返回 Mock 发件箱中该目标最近一条验证码（仅 development） */
+export function pickDevCode(outbox: OutboxMessage[], target: string): string | undefined {
+  for (let index = outbox.length - 1; index >= 0; index -= 1) {
+    const message = outbox[index]
+    if (message !== undefined && message.target === target) return message.code
+  }
+  return undefined
+}

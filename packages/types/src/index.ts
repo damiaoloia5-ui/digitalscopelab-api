@@ -83,3 +83,49 @@ export interface ApiIndexData {
   environment: ApiEnvironment
   endpoints: ApiIndexEndpoint[]
 }
+
+/* ---------------- 认证（ADR-003） ---------------- */
+
+export const AUTH_PROVIDERS = {
+  PHONE: 'PHONE',
+  WECHAT: 'WECHAT',
+  EMAIL: 'EMAIL',
+} as const
+
+export type AuthProvider = (typeof AUTH_PROVIDERS)[keyof typeof AUTH_PROVIDERS]
+
+export const USER_ROLES = {
+  USER: 'USER',
+  ADMIN: 'ADMIN',
+} as const
+
+export type UserRole = (typeof USER_ROLES)[keyof typeof USER_ROLES]
+
+/** 脱敏后的身份标识（如 138****5678 / a***@x.com） */
+export interface PublicIdentity {
+  id: string
+  provider: AuthProvider
+  identifier: string
+  hasPassword: boolean
+  verifiedAt: string | null
+}
+
+export interface PublicUser {
+  id: string
+  displayName: string | null
+  role: UserRole
+  createdAt: string
+}
+
+/** POST /auth/sms/login、/auth/password/login、GET /auth/me */
+export interface AuthSessionData {
+  user: PublicUser
+  identities: PublicIdentity[]
+}
+
+/** POST /auth/sms/send（devCode 仅 development 环境返回，用于本地联调） */
+export interface SendCodeData {
+  expiresInSeconds: number
+  resendAfterSeconds: number
+  devCode?: string
+}

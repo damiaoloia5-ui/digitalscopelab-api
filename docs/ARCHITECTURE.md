@@ -26,8 +26,8 @@ digitalscopelab-platform/
 
 ## 依赖关系
 
-- 前端三应用 → `packages/ui`（设计系统）、`packages/config`（版本号）；diagram-web → `packages/diagram-core`
-- api-server → `packages/types`（响应契约）、`packages/utils`（日志脱敏等）、`packages/config`（版本号）
+- 前端三应用 → `packages/ui`（设计系统）、`packages/config`（版本号）；diagram-web / admin-web → `packages/api-client`（统一 API 客户端）
+- api-server → `packages/types`（响应契约）、`packages/utils`（日志脱敏、手机号脱敏等）、`packages/config`（版本号）
 - `packages/diagram-core` 保持零依赖（纯领域层）
 
 所有内部依赖使用 `workspace:*` 协议。共享原则：**只有真正跨应用复用的内容才进 packages**，业务页面组件留在各自 app。
@@ -63,8 +63,9 @@ apps/api-server/src/
 │   ├── errors.ts        AppError 体系（8 类基础错误）
 │   ├── response.ts      统一响应构造器 sendSuccess / sendFailure
 │   └── shutdown.ts      优雅退出（SIGINT/SIGTERM → 关 HTTP → 关 DB）
-├── middleware/          requestId / 访问日志 / CORS / 限流 / 校验 / 404 / 错误处理
-└── routes/              /api/v1 路由聚合（health、system）
+├── middleware/          requestId / 访问日志 / CORS / 限流 / 校验 / 404 / 错误处理 / 认证
+├── modules/auth/        认证领域：policy / providers(Mock) / service / session / routes / login-guard
+└── routes/              /api/v1 路由聚合（health、system、auth）
 ```
 
 中间件顺序（`app.ts`）：requestId → helmet → cors → rate-limit → body 解析（1mb 上限）→ 访问日志 → 路由 → 404 → 错误处理。

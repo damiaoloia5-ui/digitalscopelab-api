@@ -24,6 +24,7 @@
     "@digitalscopelab/config": "workspace:*",
     "@digitalscopelab/types": "workspace:*",
     "@digitalscopelab/utils": "workspace:*",
+    "@node-rs/argon2": "^2.2.0",
     "@prisma/client": "^6.7.0",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",

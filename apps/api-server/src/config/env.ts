@@ -28,7 +28,12 @@ export interface EnvConfig {
   bodyLimit: string
   rateLimitWindowMs: number
   rateLimitMax: number
+  authRateLimitWindowMs: number
+  authRateLimitMax: number
   enableStackLogs: boolean
+  /** 验证码哈希胡椒；staging / production 必须为 16 位以上的真实随机值 */
+  authPepper: string
+  sessionTtlHours: number
 }
 
 export class EnvValidationError extends Error {
@@ -48,6 +53,16 @@ function booleanFlag(defaultValue: boolean) {
   }, z.boolean())
 }
 
+const DEFAULT_LOG_LEVEL: Record<NodeEnvironment, LogLevel> = {
+  development: 'debug',
+  test: 'warn',
+  staging: 'info',
+  production: 'info',
+}
+
+/** 仅用于本地开发/测试；生产环境使用该值会被拒绝启动 */
+const DEV_AUTH_PEPPER = 'development-only-pepper-change-me'
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -58,15 +73,17 @@ const envSchema = z.object({
   BODY_LIMIT: z.string().min(1).default('1mb'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
   STACK_IN_LOGS: booleanFlag(false),
+  AUTH_PEPPER: z.string().default(DEV_AUTH_PEPPER),
+  SESSION_TTL_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(24 * 90)
+    .default(24 * 30),
 })
-
-const DEFAULT_LOG_LEVEL: Record<NodeEnvironment, LogLevel> = {
-  development: 'debug',
-  test: 'warn',
-  staging: 'info',
-  production: 'info',
-}
 
 export function parseAndValidateEnv(raw: Record<string, string | undefined>): EnvConfig {
   const parsed = envSchema.safeParse(raw)
@@ -87,11 +104,19 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     issues.push('CORS_ORIGINS: staging / production 环境必须配置至少一个允许的 Origin（逗号分隔）')
   }
 
+  const isProductionLike = value.NODE_ENV === 'staging' || value.NODE_ENV === 'production'
+  if (
+    isProductionLike &&
+    (value.AUTH_PEPPER === DEV_AUTH_PEPPER || value.AUTH_PEPPER.length < 16)
+  ) {
+    issues.push('AUTH_PEPPER: staging / production 环境必须配置 16 位以上的随机胡椒值')
+  }
+
   if (issues.length > 0) throw new EnvValidationError(issues)
 
   return {
     nodeEnv: value.NODE_ENV,
-    isProductionLike: value.NODE_ENV === 'staging' || value.NODE_ENV === 'production',
+    isProductionLike,
     port: value.PORT,
     databaseUrl: value.DATABASE_URL,
     corsOrigins,
@@ -100,7 +125,11 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     bodyLimit: value.BODY_LIMIT,
     rateLimitWindowMs: value.RATE_LIMIT_WINDOW_MS,
     rateLimitMax: value.RATE_LIMIT_MAX,
+    authRateLimitWindowMs: value.AUTH_RATE_LIMIT_WINDOW_MS,
+    authRateLimitMax: value.AUTH_RATE_LIMIT_MAX,
     enableStackLogs: value.NODE_ENV === 'development' || value.STACK_IN_LOGS,
+    authPepper: value.AUTH_PEPPER,
+    sessionTtlHours: value.SESSION_TTL_HOURS,
   }
 }
 

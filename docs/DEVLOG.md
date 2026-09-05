@@ -31,3 +31,19 @@
 - **测试结果**：`pnpm verify` 全绿（format 0 / lint 0 / typecheck 9 包 / 55 测试 / 4 构建）。
 - **遗留**：无。
 - **Commit**：见 git log（chore(p0.5)）。
+
+## 2026-09-05 · 产品方向输入吸收（计划 v1.1）
+
+- **输入**：产品定位（个人开发者商业产品矩阵）、主站=产品中心、生态共享原则、Diagram 差异化（任务导向生成而非空白画布、布局质量是产品力）、首版九级优先级、SEO 即获客、商业飞轮与漏斗指标。
+- **对既有计划的审查结论**：方向一致，无需推翻；补强 5 处——平台定位与生态共享原则（架构原则 9/10/11）、任务导向工作台入口与 SEO URL（P5）、漏斗导向事件设计（P11）、首版优先级章节（3.5）、Backlog 扩充（Tools/status/account 独立域/更多图类型/商业化能力）。
+- **对 P0 工程的影响**：无返工。现有 monorepo/统一 API/共享包结构与生态共享原则天然一致。
+
+## 2026-09-05 · Phase 1 — 账户领域模型与会话认证
+
+- **主要完成**：Prisma 四模型（User/AuthIdentity/Session/VerificationCode）+ 首个 migration `init_auth`；SmsProvider 接口 + Mock（脱敏日志、发件箱、devCode 仅 development 回显）；验证码全策略（哈希存储/5min/一次性/5 次尝试/60s 冷却/目标 24h 10 条/IP 1h 20 条）；argon2id 密码（首设需短信码、改密需当前密码）；服务端会话 + HttpOnly SameSite=Lax Cookie 滑动续期；LoginGuard 暴力破解锁定；auth 六端点 + requireAuth/requireAdmin；packages/api-client（信封解包/错误归一/Cookie）；packages/ui 新增 DsDialog/DsInput；diagram-web 登录对话框（短信/密码 Tab、60s 倒计时）+ 用户菜单 + Pinia 用户 store。
+- **架构/数据库变化**：新增 src/modules/auth 领域模块；DATABASE.md 建立；AUTH_PEPPER/SESSION_TTL_HOURS/AUTH_RATE_LIMIT_* 环境变量（生产胡椒强校验）。
+- **新增依赖**：@node-rs/argon2、pinia、@digitalscopelab/api-client（workspace）。
+- **测试结果**：verify 全绿（format/lint/typecheck/89 测试/4 构建）；运行时实测：devCode 登录→自动建户→Cookie 属性→/me 脱敏→登出失效→日志无明文手机号。
+- **调试记录**：修复测试文件并行写同一 SQLite 的污染（fileParallelism: false）；发现并修复验证码 createdAt 走真实时钟导致注入时钟下的 IP 限额统计失效的问题（显式写入 now）。
+- **遗留**：账户中心页面与微信/邮箱身份（P2）；LoginGuard 持久化（P12 复核）。
+- **Commit**：见 git log。

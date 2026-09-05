@@ -39,16 +39,31 @@
 - 客户端可传入 `x-request-id`（8-64 位 `[A-Za-z0-9_.-]`）复用自己的标识，非法格式会被忽略并重新生成；
 - 服务端日志全链路携带 requestId，可用于一次请求的完整追踪。
 
-## 当前接口（P0）
+## 当前接口
 
-| 方法 | 路径                   | 说明                                            |
-| ---- | ---------------------- | ----------------------------------------------- |
-| GET  | `/health`              | 存活探针（根路径，供 Nginx/LB）                 |
-| GET  | `/health/ready`        | 就绪探针（含数据库 SELECT 1 检查，失败 503）    |
-| GET  | `/api/v1`              | API 索引：名称、版本、环境、端点清单            |
-| GET  | `/api/v1/health`       | 同 `/health`（版本化路径）                      |
-| GET  | `/api/v1/health/ready` | 同 `/health/ready`（版本化路径）                |
-| GET  | `/api/v1/system/info`  | 系统信息：服务名、版本、环境、Node 版本、uptime |
+| 方法 | 路径                          | 说明                                                            |
+| ---- | ----------------------------- | --------------------------------------------------------------- |
+| GET  | `/health`                     | 存活探针（根路径，供 Nginx/LB）                                 |
+| GET  | `/health/ready`               | 就绪探针（含数据库 SELECT 1 检查，失败 503）                    |
+| GET  | `/api/v1`                     | API 索引：名称、版本、环境、端点清单                            |
+| GET  | `/api/v1/health`              | 同 `/health`（版本化路径）                                      |
+| GET  | `/api/v1/health/ready`        | 同 `/health/ready`（版本化路径）                                |
+| GET  | `/api/v1/system/info`         | 系统信息：服务名、版本、环境、Node 版本、uptime                 |
+| POST | `/api/v1/auth/sms/send`       | 发送短信登录验证码（body: phone）                               |
+| POST | `/api/v1/auth/sms/login`      | 手机验证码登录，未注册自动建户（body: phone, code）             |
+| POST | `/api/v1/auth/password/login` | 手机号密码登录（body: phone, password）                         |
+| PUT  | `/api/v1/auth/password`       | 设置/修改密码（需登录；首设需 smsCode，改密需 currentPassword） |
+| GET  | `/api/v1/auth/me`             | 当前用户与身份列表（需登录，标识脱敏）                          |
+| POST | `/api/v1/auth/logout`         | 退出登录并销毁会话（需登录）                                    |
+
+### 认证说明（P1）
+
+- 会话 Cookie `dsl_session`：HttpOnly + Secure(staging/production) + SameSite=Lax + Path=/，30 天滑动续期
+- 认证端点叠加独立限流（`AUTH_RATE_LIMIT_*`，默认 20 次/分钟）
+- 验证码策略：6 位数字、5 分钟有效、一次性、单码最多 5 次尝试、同目标 60s 冷却 / 24h 上限 10 条、同 IP 1h 上限 20 条
+- 密码登录暴力破解防护：同手机号连续失败 5 次锁定 15 分钟
+- 错误文案刻意宽泛（避免账号枚举）；登录/登出等关键事件写日志（不含明文手机号）
+- development 环境的 `sms/send` 返回 `devCode` 便于本地联调（Mock 渠道）
 
 ### 响应示例
 

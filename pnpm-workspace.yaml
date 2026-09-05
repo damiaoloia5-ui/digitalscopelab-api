@@ -2,9 +2,11 @@ packages:
   - 'apps/*'
   - 'packages/*'
 
-# 允许执行安装期构建脚本的依赖（Prisma 引擎 / esbuild 平台二进制）
+# 允许执行安装期构建脚本的依赖（Prisma 引擎 / esbuild / argon2 / vue-demi）
 allowBuilds:
   '@prisma/client': true
   '@prisma/engines': true
   esbuild: true
   prisma: true
+  '@node-rs/argon2': true
+  vue-demi: true

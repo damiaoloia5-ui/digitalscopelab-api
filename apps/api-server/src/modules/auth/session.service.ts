@@ -1,0 +1,70 @@
+import type { Response } from 'express'
+
+import { getEnv } from '../../config/env'
+import { randomToken, sha256Hex } from '../../lib/crypto'
+import { prisma } from '../../lib/prisma'
+import { SESSION_COOKIE_NAME } from './auth.policy'
+
+/**
+ * 会话服务（ADR-005）：服务端 Session 表 + HttpOnly Cookie。
+ * Cookie：HttpOnly + Secure(staging/production) + SameSite=Lax + Path=/。
+ */
+
+export interface AuthUser {
+  id: string
+  role: string
+}
+
+export async function createSession(userId: string): Promise<string> {
+  const env = getEnv()
+  const token = randomToken(32)
+  const expiresAt = new Date(Date.now() + env.sessionTtlHours * 3_600_000)
+  await prisma.session.create({
+    data: { tokenHash: sha256Hex(token), userId, expiresAt },
+  })
+  return token
+}
+
+export async function getAuthUser(token: string): Promise<AuthUser | null> {
+  const session = await prisma.session.findUnique({
+    where: { tokenHash: sha256Hex(token) },
+    include: { user: { select: { id: true, role: true, status: true } } },
+  })
+
+  if (session === null) return null
+  if (session.expiresAt.getTime() <= Date.now()) {
+    await prisma.session.delete({ where: { id: session.id } }).catch(() => undefined)
+    return null
+  }
+  if (session.user.status !== 'ACTIVE') return null
+
+  // 滑动续期：剩余有效期不足一半时延长；同时刷新 lastSeenAt
+  const env = getEnv()
+  const fullTtlMs = env.sessionTtlHours * 3_600_000
+  const remaining = session.expiresAt.getTime() - Date.now()
+  const expiresAt = remaining < fullTtlMs / 2 ? new Date(Date.now() + fullTtlMs) : session.expiresAt
+  await prisma.session
+    .update({ where: { id: session.id }, data: { lastSeenAt: new Date(), expiresAt } })
+    .catch(() => undefined)
+
+  return { id: session.user.id, role: session.user.role }
+}
+
+export async function destroySession(token: string): Promise<void> {
+  await prisma.session.delete({ where: { tokenHash: sha256Hex(token) } }).catch(() => undefined)
+}
+
+export function setSessionCookie(res: Response, token: string): void {
+  const env = getEnv()
+  res.cookie(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: env.isProductionLike,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: env.sessionTtlHours * 3_600_000,
+  })
+}
+
+export function clearSessionCookie(res: Response): void {
+  res.clearCookie(SESSION_COOKIE_NAME, { path: '/' })
+}
