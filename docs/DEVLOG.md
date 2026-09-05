@@ -252,3 +252,46 @@
 - 真实展示页逐行核对：diagram-web 首页 4 张任务卡（SQL→ER 可用；Java→UML 类图 / 需求→时序图 / 代码→流程图 均为规划中占位）；main-web 仅承诺「SQL 到 ER、UML 等工程图」无更多图种。
 - 冻结范围：ER（relational+chen）+ UML_CLASS + UML_SEQUENCE + FLOWCHART。用例/活动/DFD/架构/功能模块图**未在任何展示页出现，不新增**（Feature Freeze，入 Backlog）。
 - Feature Truth 决策（记录原因）：「需求→时序图」「代码→流程图」的原文案承诺自然语言/任意代码生成，确定性解析不可实现；本轮以结构化 DSL 生成器实现真实能力，并把卡片文案修正为准确描述（交互脚本→时序图 / 流程脚本→流程图），不做虚假承诺。
+
+---
+
+## 2026-09-05 · F1–F5：统一图形平台 + 三图种全链路（v0.11.0-rc 开发）
+
+### 内容
+
+- **F1 共享平台**：semantic 判别联合（er|graph）、DIAGRAM_TYPES 注册表、图形命令集
+  （增删元素级联连线/浅合并 data/设置，可撤销）、createGraphDocument 工厂与三图种示例、
+  graph-validation（错误/警告/信息三级）、旧 v2 ER 文档解析层注入 semantic.kind（用户数据零迁移）。
+- **F2 类图**：确定性 Java 解析器（成员可见性/static/abstract、继承/实现/关联/依赖优先级去重、
+  枚举常量、注释剥除、嵌套类型跳过）、三隔间 UML 渲染（«interface»/斜体抽象/可见性字形）+
+  空心三角/菱形/开放箭头标记与虚线区分、ELK 层级布局（继承边反向）。
+- **F3 时序**：交互脚本 DSL（participant/actor、-> / --> / 自消息）、参与者生命线、
+  消息按 order 严格排 Y、返回虚线、专用布局（参与者按消息首现排序）。
+- **F4 流程图**：流程脚本 DSL（八种符号 + A --> B[分支]）、专业符号形状（胶囊/菱形/
+  平行四边形/文档波浪底）、分支标签。
+- **F5 统一 UX**：编辑器平台（store 工厂/GraphCanvas/GraphInspector/GraphEditorShell 三页共享）、
+  草稿按图种隔离、云端全图种保存重开（?diagram=）、项目页类型徽章与按类型跳转、
+  埋点 diagram_created+diagramType 白名单、管理概览每图种分布、HomePage 四卡全部真实可用。
+
+### 关键决策
+
+- ADR-013（统一图形平台）：semantic 判别联合 + 图形图种占用 views.relational 槽 + 渲染表现属性
+  内联使导出克隆即 WYSIWYG。
+- ADR-014（确定性解析器）：无 AI；未识别语法 warning 如实提示，不猜测。
+
+### 架构/DB 变化
+
+- diagram-core：+uml 模块（3 解析器）、document +graph/graph-schema/graph-validation/
+  graph-document/commands-graph；无 Prisma 迁移（diagram.type 本为 String 列）。
+
+### 测试
+
+- 全仓 42 文件 319 测试通过（新增 46：解析器 17、图形平台 12、布局/路由/导出 17）。
+- 浏览器 E2E 验收：三图种生成/布局/标注/选中/检查器/草稿恢复（几何审计节点零重叠、
+  UML 标记与虚线正确、时序 Y 严格递增、流程分支标签正确）。
+- 期间发现并修复 3 个真实缺陷：SVG 元素 ResizeObserver 不触发（改观察宿主 div）、
+  背景点击误清空节点选中、flex 画布高度塌陷；以及 uml-class 路由 meta 误用 ER 文案（功能真实性）。
+
+### 遗留
+
+- 无（F6 收尾：真相复扫/干净安装/生产构建扫描/打包/tag）。
