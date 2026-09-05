@@ -2,8 +2,8 @@ import request from 'supertest'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { createApp } from '../src/app'
-import { prisma } from '../src/lib/prisma'
 import { clearMockOutboxes, mockSmsProvider } from '../src/modules/auth/auth.providers'
+import { extractSessionCookie, getLatestCode, loginAndGetCookie, resetDatabase } from './helpers'
 
 /**
  * 认证全流程集成测试（Mock 短信渠道）。
@@ -11,47 +11,6 @@ import { clearMockOutboxes, mockSmsProvider } from '../src/modules/auth/auth.pro
  */
 
 const app = createApp()
-
-async function resetDatabase(): Promise<void> {
-  await prisma.session.deleteMany()
-  await prisma.verificationCode.deleteMany()
-  await prisma.authIdentity.deleteMany()
-  await prisma.user.deleteMany()
-}
-
-async function getLatestCode(phone: string): Promise<string> {
-  for (let index = mockSmsProvider.outbox.length - 1; index >= 0; index -= 1) {
-    const message = mockSmsProvider.outbox[index]
-    if (message !== undefined && message.target === phone) return message.code
-  }
-  throw new Error(`Mock 发件箱中没有 ${phone} 的验证码`)
-}
-
-function extractSessionCookie(headers: Record<string, unknown>): string {
-  const raw = headers['set-cookie']
-  const list = Array.isArray(raw) ? (raw as string[]) : typeof raw === 'string' ? [raw] : []
-  const cookie = list.find((item: string) => item.startsWith('dsl_session='))
-  return cookie?.split(';')[0] ?? ''
-}
-
-async function loginAndGetCookie(phone: string): Promise<string> {
-  await request(app).post('/api/v1/auth/sms/send').send({ phone })
-  const login = await request(app)
-    .post('/api/v1/auth/sms/login')
-    .send({ phone, code: await getLatestCode(phone) })
-  const cookie = extractSessionCookie(login.headers)
-  if (cookie.length === 0) throw new Error('登录未返回会话 Cookie')
-  await allowResend(phone)
-  return cookie
-}
-
-/** 将该手机号最近的发送记录回退 120 秒，绕开 60s 冷却以便测试再次发送 */
-async function allowResend(phone: string): Promise<void> {
-  await prisma.verificationCode.updateMany({
-    where: { target: phone },
-    data: { createdAt: new Date(Date.now() - 120_000) },
-  })
-}
 
 beforeEach(async () => {
   clearMockOutboxes()
@@ -146,7 +105,7 @@ describe('GET /api/v1/auth/me', () => {
   })
 
   it('携带会话返回用户与脱敏身份', async () => {
-    const cookie = await loginAndGetCookie('13900005555')
+    const cookie = await loginAndGetCookie(app, '13900005555')
     const response = await request(app).get('/api/v1/auth/me').set('Cookie', cookie)
 
     expect(response.status).toBe(200)
@@ -161,7 +120,7 @@ describe('密码设置与密码登录', () => {
   const phone = '13900006666'
 
   it('首次设置密码需要短信验证码，之后可用密码登录', async () => {
-    const cookie = await loginAndGetCookie(phone)
+    const cookie = await loginAndGetCookie(app, phone)
 
     // 未提供验证码 → schema 层拒绝（需提供当前密码或短信验证码）
     const noCode = await request(app)
@@ -195,7 +154,7 @@ describe('密码设置与密码登录', () => {
 
   it('错误密码返回 401，连续 5 次后锁定', async () => {
     const lockPhone = '13900008888'
-    const cookie = await loginAndGetCookie(lockPhone)
+    const cookie = await loginAndGetCookie(app, lockPhone)
     await request(app).post('/api/v1/auth/sms/send').send({ phone: lockPhone })
     await request(app)
       .put('/api/v1/auth/password')
@@ -216,7 +175,7 @@ describe('密码设置与密码登录', () => {
   })
 
   it('修改密码需要校验当前密码', async () => {
-    const cookie = await loginAndGetCookie(phone)
+    const cookie = await loginAndGetCookie(app, phone)
     await request(app).post('/api/v1/auth/sms/send').send({ phone })
     await request(app)
       .put('/api/v1/auth/password')
@@ -251,7 +210,7 @@ describe('密码设置与密码登录', () => {
 
 describe('POST /api/v1/auth/logout', () => {
   it('登出后原会话失效', async () => {
-    const cookie = await loginAndGetCookie('13900007777')
+    const cookie = await loginAndGetCookie(app, '13900007777')
 
     const logout = await request(app).post('/api/v1/auth/logout').set('Cookie', cookie)
     expect(logout.status).toBe(200)

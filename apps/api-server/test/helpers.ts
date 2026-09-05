@@ -1,0 +1,48 @@
+import request from 'supertest'
+import type { Express } from 'express'
+
+import { prisma } from '../src/lib/prisma'
+import { mockSmsProvider } from '../src/modules/auth/auth.providers'
+
+/** 认证集成测试共享助手（Mock 短信渠道，无外部依赖） */
+
+export function extractSessionCookie(headers: Record<string, unknown>): string {
+  const raw = headers['set-cookie']
+  const list = Array.isArray(raw) ? (raw as string[]) : typeof raw === 'string' ? [raw] : []
+  const cookie = list.find((item: string) => item.startsWith('dsl_session='))
+  return cookie?.split(';')[0] ?? ''
+}
+
+export async function resetDatabase(): Promise<void> {
+  await prisma.session.deleteMany()
+  await prisma.verificationCode.deleteMany()
+  await prisma.authIdentity.deleteMany()
+  await prisma.user.deleteMany()
+}
+
+export async function getLatestCode(phone: string): Promise<string> {
+  for (let index = mockSmsProvider.outbox.length - 1; index >= 0; index -= 1) {
+    const message = mockSmsProvider.outbox[index]
+    if (message !== undefined && message.target === phone) return message.code
+  }
+  throw new Error(`Mock 发件箱中没有 ${phone} 的验证码`)
+}
+
+/** 将该手机号最近的发送记录回退 120 秒，绕开 60s 冷却以便测试再次发送 */
+export async function allowResend(phone: string): Promise<void> {
+  await prisma.verificationCode.updateMany({
+    where: { target: phone },
+    data: { createdAt: new Date(Date.now() - 120_000) },
+  })
+}
+
+export async function loginAndGetCookie(app: Express, phone: string): Promise<string> {
+  await request(app).post('/api/v1/auth/sms/send').send({ phone })
+  const login = await request(app)
+    .post('/api/v1/auth/sms/login')
+    .send({ phone, code: await getLatestCode(phone) })
+  const cookie = extractSessionCookie(login.headers)
+  if (cookie.length === 0) throw new Error('登录未返回会话 Cookie')
+  await allowResend(phone)
+  return cookie
+}

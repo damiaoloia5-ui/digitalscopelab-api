@@ -41,6 +41,7 @@
 - 会话：服务端 Session 表（可撤销、可登出）+ HttpOnly Cookie（SameSite=Lax，staging/production 加 Secure；跨子域同站请求携带、跨站请求阻断，天然缓解 CSRF）
 - 暴力破解：密码登录连续失败 5 次锁定 15 分钟（进程内计数，单进程部署；P12 复核持久化需求）
 - 隐私：手机号在日志、API 响应、身份列表中一律 `138****5678` 脱敏；邮箱同理
+- 微信 Mock：模拟确认端点 `/auth/wechat/mock/confirm` 仅在 Provider 为 Mock 且非生产环境挂载；Mock 确认生成全新 openid，无法冒充既有身份；微信取票/轮询端点豁免认证限流（随机票据 + 只读，仍受全局限流）
 
 ## 既定策略（随对应阶段落地）
 

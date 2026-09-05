@@ -5,9 +5,10 @@ import { getEnv } from '../../config/env'
 import { randomSixDigitCode, sha256Hex } from '../../lib/crypto'
 import { hashPassword, verifyPassword } from '../../lib/password'
 import { prisma } from '../../lib/prisma'
-import { AuthenticationError, RateLimitError } from '../../lib/errors'
+import { AuthenticationError, ConflictError, NotFoundError, RateLimitError } from '../../lib/errors'
 import type { OutboxMessage } from './auth.providers'
 import { emailProvider, smsProvider } from './auth.providers'
+import { wechatTicketFlow } from './wechat.provider'
 import {
   CODE_MAX_ATTEMPTS,
   IP_HOURLY_LIMIT,
@@ -305,4 +306,122 @@ export function pickDevCode(outbox: OutboxMessage[], target: string): string | u
     if (message !== undefined && message.target === target) return message.code
   }
   return undefined
+}
+
+/* ---------------- P2：微信登录 / 身份绑定 / 资料 ---------------- */
+
+export async function loginByWechatTicket(ticket: string): Promise<UserWithIdentities> {
+  const record = wechatTicketFlow.lookupTicket(ticket)
+  if (record === null || record.mode !== 'login' || record.openid === undefined) {
+    throw new AuthenticationError('二维码已失效，请刷新后重试')
+  }
+
+  const identity = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'WECHAT', identifier: record.openid } },
+    include: { user: { include: { identities: true } } },
+  })
+  if (identity !== null) {
+    assertUserActive(identity.user)
+    return identity.user
+  }
+
+  return prisma.user.create({
+    data: {
+      displayName: `微信用户${record.openid.slice(-4)}`,
+      identities: {
+        create: { provider: 'WECHAT', identifier: record.openid, verifiedAt: new Date() },
+      },
+    },
+    include: { identities: true },
+  })
+}
+
+export async function bindWechatTicket(
+  ticket: string,
+  userId: string,
+): Promise<UserWithIdentities> {
+  const record = wechatTicketFlow.lookupTicket(ticket)
+  if (
+    record === null ||
+    record.mode !== 'bind' ||
+    record.userId !== userId ||
+    record.openid === undefined
+  ) {
+    throw new AuthenticationError('二维码已失效，请刷新后重试')
+  }
+
+  await ensureIdentityAvailable('WECHAT', record.openid)
+  await prisma.authIdentity.create({
+    data: { userId, provider: 'WECHAT', identifier: record.openid, verifiedAt: new Date() },
+  })
+  return getUserWithIdentities(userId)
+}
+
+export interface BindIdentityInput {
+  userId: string
+  provider: 'PHONE' | 'EMAIL'
+  identifier: string
+  code: string
+}
+
+export async function bindIdentity(input: BindIdentityInput): Promise<UserWithIdentities> {
+  const channel: VerificationChannel = input.provider === 'PHONE' ? 'SMS' : 'EMAIL'
+  await verifyCode({ channel, target: input.identifier, purpose: 'BIND', code: input.code })
+
+  await ensureIdentityAvailable(input.provider, input.identifier)
+  await prisma.authIdentity.create({
+    data: {
+      userId: input.userId,
+      provider: input.provider,
+      identifier: input.identifier,
+      verifiedAt: new Date(),
+    },
+  })
+  return getUserWithIdentities(input.userId)
+}
+
+/** 可登录身份 = PHONE（验证码/密码）或 WECHAT；解绑后必须至少保留一个 */
+export async function unbindIdentity(userId: string, identityId: string): Promise<void> {
+  const identity = await prisma.authIdentity.findUnique({ where: { id: identityId } })
+  if (identity === null || identity.userId !== userId) {
+    throw new NotFoundError('身份不存在')
+  }
+
+  if (identity.provider === 'PHONE' || identity.provider === 'WECHAT') {
+    const remaining = await prisma.authIdentity.count({
+      where: {
+        userId,
+        id: { not: identityId },
+        provider: { in: ['PHONE', 'WECHAT'] },
+      },
+    })
+    if (remaining === 0) {
+      throw new ConflictError('不能解绑最后一个可登录身份，请先绑定其他登录方式')
+    }
+  }
+
+  await prisma.authIdentity.delete({ where: { id: identityId } })
+}
+
+export async function updateDisplayName(userId: string, displayName: string): Promise<void> {
+  await prisma.user.update({ where: { id: userId }, data: { displayName } })
+}
+
+async function ensureIdentityAvailable(provider: string, identifier: string): Promise<void> {
+  const existing = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider, identifier } },
+    select: { id: true },
+  })
+  if (existing !== null) {
+    throw new ConflictError('该身份已绑定其他账户')
+  }
+}
+
+async function getUserWithIdentities(userId: string): Promise<UserWithIdentities> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { identities: true },
+  })
+  if (user === null) throw new AuthenticationError()
+  return user
 }

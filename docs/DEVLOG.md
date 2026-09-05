@@ -47,3 +47,13 @@
 - **调试记录**：修复测试文件并行写同一 SQLite 的污染（fileParallelism: false）；发现并修复验证码 createdAt 走真实时钟导致注入时钟下的 IP 限额统计失效的问题（显式写入 now）。
 - **遗留**：账户中心页面与微信/邮箱身份（P2）；LoginGuard 持久化（P12 复核）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · Phase 2 — 身份绑定与微信/邮箱 Provider 抽象
+
+- **主要完成**：WechatProvider（Mock 票据流：取票→确认→轮询换 openid，5 分钟 TTL，内存存储）；EmailProvider Mock；微信登录/绑定双模式端点；身份绑定（PHONE/EMAIL，BIND 用途验证码）与解绑（至少保留一个可登录身份保护）；资料更新（昵称）；diagram-web 登录对话框微信 Tab（Mock 徽标 + 模拟扫码 + 轮询）与账号中心页（资料/身份/密码三分区）。
+- **架构/数据库变化**：无新表（复用 AuthIdentity/VerificationCode）；wechat.provider.ts + auth.service 扩展；`/auth/sms/send` 支持 purpose 参数。
+- **新增依赖**：无。
+- **测试结果**：verify 全绿（101 测试 / 4 构建）；**浏览器实测**：微信 Mock 登录全链路（QR→确认→轮询→会话→顶栏用户态）、账号中心渲染、身份脱敏展示（mock****05）。
+- **浏览器验收发现并修复的真实缺陷**：微信轮询 1.5s 与认证端点 20 次/分钟限流冲突导致 429——将取票/轮询端点豁免认证限流（随机票据 + 只读，仍受全局限流），凭据类端点保留严格限流。
+- **遗留**：视觉微调（muted 文本对比度、解绑入口辨识度）记 Backlog；真实微信/短信/邮件 Provider 待 Credentials。
+- **Commit**：见 git log。

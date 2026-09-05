@@ -31,6 +31,26 @@ apiV1Router.get('/', (_req, res) => {
       { method: 'PUT', path: '/api/v1/auth/password', summary: '设置/修改密码（需登录）' },
       { method: 'GET', path: '/api/v1/auth/me', summary: '当前用户信息（需登录）' },
       { method: 'POST', path: '/api/v1/auth/logout', summary: '退出登录（需登录）' },
+      { method: 'POST', path: '/api/v1/auth/email/send', summary: '发送邮箱验证码（绑定用）' },
+      { method: 'POST', path: '/api/v1/auth/wechat/qrcode', summary: '获取微信登录二维码票据' },
+      { method: 'POST', path: '/api/v1/auth/wechat/poll', summary: '轮询微信登录结果' },
+      {
+        method: 'POST',
+        path: '/api/v1/auth/wechat/bind/qrcode',
+        summary: '获取微信绑定票据（需登录）',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/auth/wechat/bind/poll',
+        summary: '轮询微信绑定结果（需登录）',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/auth/identities/bind',
+        summary: '绑定手机号/邮箱（需登录）',
+      },
+      { method: 'DELETE', path: '/api/v1/auth/identities/:id', summary: '解绑身份（需登录）' },
+      { method: 'PATCH', path: '/api/v1/auth/profile', summary: '更新资料（需登录）' },
     ],
   })
 })

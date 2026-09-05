@@ -129,3 +129,24 @@ export interface SendCodeData {
   resendAfterSeconds: number
   devCode?: string
 }
+
+/** POST /auth/wechat/qrcode、/auth/wechat/bind/qrcode（mock=true 表示当前为 Mock 渠道） */
+export interface WechatQrData {
+  ticket: string
+  qrPayload: string
+  expiresInSeconds: number
+  mock: boolean
+}
+
+/** POST /auth/wechat/poll */
+export type WechatLoginPollData =
+  { status: 'pending' } | { status: 'confirmed'; user: PublicUser; identities: PublicIdentity[] }
+
+/** POST /auth/wechat/bind/poll */
+export type WechatBindPollData =
+  { status: 'pending' } | { status: 'bound'; identities: PublicIdentity[] }
+
+/** POST /auth/identities/bind */
+export interface BindIdentityData {
+  identities: PublicIdentity[]
+}
