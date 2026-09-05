@@ -1,56 +1,112 @@
-# 部署指南
+# 部署指南（单一真相：Artifact Deploy）
 
-> P0 阶段尚未真实部署，本文描述既定的部署模型与操作手册。deploy/ 目录提供 Nginx 与 PM2 参考配置。
+> 唯一推荐流程是 Release Artifact 部署。Git 只作为源码管理：生产机 **不执行 git pull**、
+> 不做高内存构建。本文与 `deploy/production/RUNBOOK.md`、`scripts/package-release.mjs` 的
+> bundle 布局保持一致，如出现分歧以本文 + 脚本实际输出为准。
 
 ## 环境矩阵
 
-| 环境        | 目标机器                  | 用途           | 分支 / 版本      |
-| ----------- | ------------------------- | -------------- | ---------------- |
-| development | 本地 Windows              | 日常开发       | feature 分支     |
-| staging     | 腾讯云 4GB                | 集成测试与验收 | `develop`        |
-| production  | 搬瓦工 1GB RAM / 20GB SSD | 线上服务       | `main` + Git Tag |
+| 环境        | 目标机器                  | 用途           | 工件                                |
+| ----------- | ------------------------- | -------------- | ----------------------------------- |
+| development | 本地 Windows              | 日常开发       | —（Vite dev / tsx watch）           |
+| staging     | 腾讯云 4GB                | 集成测试与验收 | `digitalscopelab-release-v<ver>.tar.gz` |
+| production  | 搬瓦工 1GB RAM / 20GB SSD | 线上服务       | 同上（通过 Staging 验收后同一工件） |
 
-发布流程固定为：本地开发 → `develop` → Staging → 测试通过 → `main` → Tag → Production。**禁止跳过 Staging 直接上生产。**
+发布顺序固定：本地构建工件 → Staging 部署验收 → 通过后同一工件上生产。禁止跳过 Staging。
 
-## 部署模型（关键约束）
+## 工件（本地生成，不在服务器构建）
 
-生产服务器只有 1GB RAM：
+```bash
+pnpm install --frozen-lockfile
+pnpm build                                  # 三前端 dist + api-server dist（含 maintenance 入口）
+pnpm verify:production-build                # 产物扫描：禁 localhost/.example/mock；断言生产 API 地址
+node scripts/package-source.mjs             # → releases/digitalscopelab-source-v<ver>.tar.gz（归档/审查）
+node scripts/package-release.mjs            # → releases/digitalscopelab-release-v<ver>.tar.gz（部署）
+```
 
-- **三个前端 = 纯静态文件**。Vite 构建产物（`apps/*/dist`）由 Nginx 直接托管，不运行任何 Node 进程，无 SSR。
-- **只有 api-server 运行 Node**，单进程（PM2 fork 模式），`max_memory_restart: 350M`。
-- **不在生产机上构建**。前端与 API 均在本地或 Staging 完成构建，生产机只接收产物与依赖，避免高内存构建拖垮小机器。
+`verify:production-build` 与 `package-release.mjs`（内置硬审计）任一失败即中止——
+工件内禁止出现数据库文件、.env、私钥、node_modules、coverage、git 元数据。
 
-## Staging 部署步骤（腾讯云）
+## 工件布局（与服务器目录一一对应）
 
-1. 服务器准备：Node ≥ 20、pnpm、Nginx、PM2（`npm i -g pm2`）
-2. 拉取代码：`git checkout develop && git pull`
-3. 配置环境：`cp .env.example apps/api-server/.env（文件名固定为 .env，不同服务器持有不同值）` 并填入 staging 值（`NODE_ENV=staging`、`CORS_ORIGINS=https://staging域名,…`、`TRUST_PROXY=true`）
-4. 构建：`pnpm install --frozen-lockfile && pnpm build && pnpm db:migrate`
-5. 启动：`pm2 start deploy/pm2/ecosystem.config.cjs --env staging`
-6. Nginx：参考 `deploy/nginx/digitalscopelab.conf.example` 配置反代与静态托管
-7. 验证：`curl https://<staging>/health` 与 `/api/v1/health/ready`
+```
+digitalscopelab-release-v<ver>/
+├── api-server/            # /opt/digitalscopelab/api-server
+│   ├── dist/index.js      # API（@digitalscopelab/* 已内联，无 workspace 依赖）
+│   ├── dist/scripts/maintenance.js
+│   ├── prisma/            # schema.prisma + migrations + data/.gitkeep（无任何数据库文件）
+│   ├── package.json       # 自包含发布清单：运行时依赖 + prisma CLI + start/migrate/maintenance 脚本
+│   └── .env.example       # 环境变量模板
+├── web/main-web           # /var/www/digitalscopelab.com
+├── web/diagram-web        # /var/www/diagram
+├── web/admin-web          # /var/www/admin
+├── scripts/               # backup-db / health-check / restore-rehearsal / smoke-test
+├── pm2/ecosystem.config.cjs
+├── nginx/digitalscopelab.conf.example
+├── RUNBOOK.md
+└── VERSION.json
+```
 
-## Production 部署步骤（搬瓦工）
+## Staging / Production 部署步骤（同一流程，环境变量不同）
 
-1. 在本地或 Staging 完成构建与测试：`pnpm build`（产物在 `apps/*/dist`）
-2. 打包 API 可运行产物（含裁剪后的依赖）：
+1. 服务器准备（一次）：Node ≥ 20、pnpm、Nginx、PM2（`npm i -g pm2`）
+2. 上传并解压：
    ```bash
-   pnpm deploy --filter=@digitalscopelab/api-server --prod=../../../out/api-server
+   mkdir -p /opt/digitalscopelab && tar -xzf digitalscopelab-release-v<ver>.tar.gz -C /opt/digitalscopelab --strip-components=1
    ```
-   （`pnpm deploy` 会生成自包含目录：dist + package.json + 生产依赖 node_modules）
-3. 传输到服务器 `/opt/digitalscopelab/api-server`；三个前端 dist 传到对应站点目录
-4. 配置生产环境变量（`NODE_ENV=production`、真实 `CORS_ORIGINS`、`DATABASE_URL`、`TRUST_PROXY=true`），通过服务器 `.env` 或 PM2 环境注入，**绝不入库**
-5. 首次：`pnpm db:migrate`（或 `prisma migrate deploy`）；之后每次含 Schema 变更的发布同样执行
-6. `pm2 start deploy/pm2/ecosystem.config.cjs --env production && pm2 save`
-7. Nginx：启用 HTTPS（证书 + 80→443 跳转），参考 `deploy/nginx/`
-8. 健康验证：`/health`、`/api/v1/health/ready`、三个站点页面
+3. API 安装（自包含清单，无 workspace 引用）：
+   ```bash
+   cd /opt/digitalscopelab/api-server
+   cp .env.example .env   # 填入目标环境值（见下表；严禁提交/打包真实 .env）
+   pnpm install --prod    # prisma CLI 随清单安装；postinstall 自动 prisma generate
+   ```
+4. 数据库迁移（Fresh DB 也走同一路径）：
+   ```bash
+   DATABASE_URL="file:./data/app.db" npx prisma migrate deploy
+   ```
+5. 启动与守护：
+   ```bash
+   pm2 start /opt/digitalscopelab/pm2/ecosystem.config.cjs --env staging   # 或 production
+   pm2 save
+   ```
+6. 静态站点发布：
+   ```bash
+   rsync -a --delete /opt/digitalscopelab/web/main-web/  /var/www/digitalscopelab.com/
+   rsync -a --delete /opt/digitalscopelab/web/diagram-web/ /var/www/diagram/
+   rsync -a --delete /opt/digitalscopelab/web/admin-web/   /var/www/admin/
+   ```
+7. Nginx：按 `nginx/digitalscopelab.conf.example` 启用（显式 server_name，不影响既有
+   panel.*/tools.* 站点；主域名 80 端口只有单一 server 块）
+8. 验证：`curl https://<api>/health`、`/health/ready`、三站点页面、`node ../scripts/smoke-test.mjs`
 
-## 数据库与回滚
+## 环境变量（api-server/.env）
 
-- SQLite 文件位于 `apps/api-server/prisma/data/`，每日定时备份（`sqlite3 <db> ".backup ..."` 或直接复制文件，需先停写）
-- 回滚应用：`git checkout <上一 Tag>` 重建产物；迁移回滚优先「前滚修复」，SQLite 的 down 迁移风险高
+| 变量 | staging | production |
+| --- | --- | --- |
+| NODE_ENV | staging | production |
+| PORT | 3000 | 3000 |
+| DATABASE_URL | file:./data/app.db | file:./data/app.db |
+| CORS_ORIGINS | Staging 三域名（显式列出） | https://digitalscopelab.com,https://diagram.digitalscopelab.com,https://admin.digitalscopelab.com |
+| TRUST_PROXY | true | true |
+| AUTH_PEPPER | ≥16 位随机值（必填，缺失拒绝启动） | 同左 |
+| SMS_PROVIDER / WECHAT_PROVIDER / EMAIL_PROVIDER | disabled（真实接入另行授权） | disabled（mock 在生产直接拒绝启动） |
+
+其余变量见 `.env.example` 注释。前端生产地址在构建期由各 app 的 `.env.production` 注入
+（`VITE_API_BASE_URL=https://api.digitalscopelab.com`），Staging 构建用显式环境变量覆盖。
+
+## 运维（详见 RUNBOOK.md）
+
+- 备份：`node /opt/digitalscopelab/scripts/backup-db.mjs`（每日 cron，`.sqlite.gz`）
+- 恢复演练：`node /opt/digitalscopelab/scripts/restore-rehearsal.mjs`
+- 维护清理：`cd api-server && npm run maintenance -- --dry-run`（保留策略见 maintenance 源）
+- 健康：`node /opt/digitalscopelab/scripts/health-check.mjs`
+
+## 回滚
+
+工件化回滚：保留上一版本工件目录（或重新解压旧 tar.gz）→ `pm2 restart digitalscopelab-api --update-env`。
+迁移回滚优先「前滚修复」（SQLite down 迁移风险高）。生产机不做 git 操作。
 
 ## 日志
 
-- PM2 日志输出 JSON 行（api-server 生产模式），配置 logrotate 控制磁盘（20GB 上限）
-- Nginx access/error log 常规轮转
+- PM2 输出 JSON 行日志；`pm2 install pm2-logrotate`（保留 7 天）
+- Nginx access/error log 常规轮转（20GB 磁盘上限，见 RUNBOOK 磁盘告警场景）

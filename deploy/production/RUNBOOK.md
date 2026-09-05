@@ -35,14 +35,21 @@
 6. `pm2 start digitalscopelab-api` → `/health/ready` 通过 → 关闭维护模式
 7. 事后：把 broken 文件异地保存排查根因，并在本文件记录事故
 
-## 场景：回滚应用版本
+## 场景：回滚应用版本（工件化）
 
 ```bash
+# 保留（或重新解压）上一版本工件：
 cd /opt/digitalscopelab
-git fetch --tags && git checkout <上一个 Tag>
-# 产物应随 Tag 提前构建上传（禁止生产机高内存构建）
+tar -xzf ~/archive/digitalscopelab-release-v<上一版本>.tar.gz -C . --strip-components=1
+cd api-server && pnpm install --prod && npx prisma migrate deploy
 pm2 restart digitalscopelab-api --update-env
+# 静态站点同步回滚：
+rsync -a --delete ../web/main-web/ /var/www/digitalscopelab.com/
+rsync -a --delete ../web/diagram-web/ /var/www/diagram/
+rsync -a --delete ../web/admin-web/ /var/www/admin/
 ```
+
+生产机不执行任何 git 操作（源码管理仅在开发机）。
 
 ## 场景：磁盘告警（20GB）
 

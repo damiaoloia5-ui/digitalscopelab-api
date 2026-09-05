@@ -17,6 +17,7 @@
     "dev:api": "pnpm --filter @digitalscopelab/api-server dev",
     "build": "pnpm -r build",
     "build:staging": "pnpm -r build:staging",
+    "verify:production-build": "node scripts/verify-production-build.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

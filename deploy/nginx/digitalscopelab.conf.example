@@ -22,11 +22,15 @@ upstream digitalscopelab_api {
     keepalive 16;
 }
 
-# ---------- HTTP → HTTPS + www → 主域 跳转（显式 server_name，不抢 panel/tools） ----------
+# ---------- 主站：HTTP(80, apex+www) → HTTPS canonical；HTTPS www → HTTPS apex ----------
+# 注意：apex 的 80 端口只此一个 server 块（此前存在重复定义，第二个块会被 Nginx 忽略并告警，已删）
 server {
     listen 80;
     server_name digitalscopelab.com www.digitalscopelab.com;
+
+    # ACME HTTP-01 验证预留
     location /.well-known/acme-challenge/ { root /var/www/certbot; }
+
     location / { return 301 https://digitalscopelab.com$request_uri; }
 }
 server {
@@ -37,21 +41,10 @@ server {
     return 301 https://digitalscopelab.com$request_uri;
 }
 
-
-# ---------- 主站 ----------
-server {
-    listen 80;
-    server_name digitalscopelab.com; # www 跳转见下方 80 块
-
-    # ACME HTTP-01 验证预留
-    location /.well-known/acme-challenge/ { root /var/www/certbot; }
-
-    location / { return 301 https://$host$request_uri; }
-}
-
+# ---------- 主站 canonical（HTTPS apex） ----------
 server {
     listen 443 ssl http2;
-    server_name digitalscopelab.com; # www 跳转见下方 80 块
+    server_name digitalscopelab.com;
 
     # ssl_certificate     /etc/letsencrypt/live/digitalscopelab.com/fullchain.pem;
     # ssl_certificate_key /etc/letsencrypt/live/digitalscopelab.com/privkey.pem;
