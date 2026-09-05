@@ -1,0 +1,19 @@
+{
+  "name": "@digitalscopelab/config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DigitalScopeLab 共享工程配置：TypeScript 基线配置与平台版本号",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tsconfig/base.json": "./tsconfig/base.json",
+    "./tsconfig/vue-app.json": "./tsconfig/vue-app.json",
+    "./tsconfig/node-app.json": "./tsconfig/node-app.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

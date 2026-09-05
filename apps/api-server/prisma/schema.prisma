@@ -1,0 +1,17 @@
+// DigitalScopeLab 统一 API 服务数据库（P0 · 最小 Schema）
+//
+// P0 阶段不包含任何业务模型：用户、项目、图表等模型将随对应阶段
+// 在此追加，并通过 prisma migrate 管理。
+//
+// 约定：
+// - 业务代码不写 SQLite 专属逻辑，保证后续可平滑迁移 PostgreSQL / MySQL；
+// - 结构变更一律通过 prisma migrate 生成迁移，禁止手工改库。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}

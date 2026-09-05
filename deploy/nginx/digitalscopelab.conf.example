@@ -1,0 +1,167 @@
+# ============================================================
+# DigitalScopeLab Nginx 参考配置（示例）
+#
+# 结构：三个前端静态站点 + API 反向代理。
+# 前端由 Nginx 直接提供 Vite 构建产物，仅 API 由 Node 进程承载
+# （生产服务器 1GB RAM 的内存约束）。
+#
+# 使用：替换域名为真实域名，放入 /etc/nginx/conf.d/，
+#       证书路径按 certbot/手动配置填写后 nginx -t && systemctl reload nginx。
+# ============================================================
+
+upstream digitalscopelab_api {
+    server 127.0.0.1:3000;
+    keepalive 16;
+}
+
+# ---------- 通用安全头与压缩（各 server 复用请提取为 include 片段） ----------
+
+# ---------- 主站 ----------
+server {
+    listen 80;
+    server_name digitalscopelab.example;
+
+    # ACME HTTP-01 验证预留
+    location /.well-known/acme-challenge/ { root /var/www/certbot; }
+
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name digitalscopelab.example;
+
+    # ssl_certificate     /etc/letsencrypt/live/digitalscopelab.example/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/digitalscopelab.example/privkey.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    gzip on;
+    gzip_types text/plain text/css application/json application/javascript image/svg+xml;
+    gzip_min_length 1024;
+
+    root /var/www/digitalscopelab/main-web;
+    index index.html;
+
+    # 带内容哈希的静态资源长缓存
+    location /assets/ {
+        access_log off;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    # SPA 回退
+    location / { try_files $uri $uri/ /index.html; }
+
+    # API 反向代理（如与主站同域，则启用；分域名部署时放在 api 站点内）
+    # location /api/ {
+    #     proxy_pass http://digitalscopelab_api;
+    #     proxy_http_version 1.1;
+    #     proxy_set_header Host $host;
+    #     proxy_set_header X-Real-IP $remote_addr;
+    #     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    #     proxy_set_header X-Forwarded-Proto $scheme;
+    #     proxy_set_header X-Request-Id $http_x_request_id;
+    # }
+}
+
+# ---------- DigitalScope Diagram ----------
+server {
+    listen 80;
+    server_name diagram.digitalscopelab.example;
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name diagram.digitalscopelab.example;
+
+    # ssl_certificate     /etc/letsencrypt/live/diagram.digitalscopelab.example/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/diagram.digitalscopelab.example/privkey.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+
+    gzip on;
+    gzip_types text/plain text/css application/json application/javascript image/svg+xml;
+    gzip_min_length 1024;
+
+    root /var/www/digitalscopelab/diagram-web;
+    index index.html;
+
+    location /assets/ {
+        access_log off;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    location / { try_files $uri $uri/ /index.html; }
+}
+
+# ---------- 管理后台（建议叠加访问来源限制） ----------
+server {
+    listen 80;
+    server_name admin.digitalscopelab.example;
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name admin.digitalscopelab.example;
+
+    # ssl_certificate     /etc/letsencrypt/live/admin.digitalscopelab.example/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/admin.digitalscopelab.example/privkey.pem;
+
+    # 内部系统：按需限制来源 IP / 走 VPN 出口
+    # allow 1.2.3.4;
+    # deny all;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+
+    root /var/www/digitalscopelab/admin-web;
+    index index.html;
+
+    location /assets/ {
+        access_log off;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    location / { try_files $uri $uri/ /index.html; }
+}
+
+# ---------- API（如单独域名部署） ----------
+server {
+    listen 80;
+    server_name api.digitalscopelab.example;
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name api.digitalscopelab.example;
+
+    # ssl_certificate     /etc/letsencrypt/live/api.digitalscopelab.example/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/api.digitalscopelab.example/privkey.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+
+    location / {
+        proxy_pass http://digitalscopelab_api;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # 透传客户端请求 ID，保证跨层可追踪
+        proxy_set_header X-Request-Id $http_x_request_id;
+    }
+}

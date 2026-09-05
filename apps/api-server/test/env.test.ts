@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest'
+
+import { EnvValidationError, parseAndValidateEnv } from '../src/config/env'
+
+const base = { DATABASE_URL: 'file:./data/test.db' }
+
+describe('parseAndValidateEnv', () => {
+  it('开发环境提供合理缺省值', () => {
+    const env = parseAndValidateEnv({ ...base, NODE_ENV: 'development' })
+
+    expect(env.port).toBe(3000)
+    expect(env.logLevel).toBe('debug')
+    expect(env.enableStackLogs).toBe(true)
+    expect(env.isProductionLike).toBe(false)
+    expect(env.corsOrigins).toEqual([])
+    expect(env.rateLimitWindowMs).toBe(60_000)
+    expect(env.rateLimitMax).toBe(300)
+  })
+
+  it('test 环境默认安静日志且不记录堆栈', () => {
+    const env = parseAndValidateEnv({ ...base, NODE_ENV: 'test' })
+
+    expect(env.logLevel).toBe('warn')
+    expect(env.enableStackLogs).toBe(false)
+  })
+
+  it('staging / production 缺少 CORS_ORIGINS 时拒绝启动', () => {
+    expect(() => parseAndValidateEnv({ ...base, NODE_ENV: 'production' })).toThrow(
+      EnvValidationError,
+    )
+    expect(() => parseAndValidateEnv({ ...base, NODE_ENV: 'staging' })).toThrow(EnvValidationError)
+  })
+
+  it('production 配置 CORS_ORIGINS 后通过，且按生产语义取默认值', () => {
+    const env = parseAndValidateEnv({
+      ...base,
+      NODE_ENV: 'production',
+      CORS_ORIGINS: 'https://main.example.com, https://diagram.example.com',
+    })
+
+    expect(env.isProductionLike).toBe(true)
+    expect(env.corsOrigins).toEqual(['https://main.example.com', 'https://diagram.example.com'])
+    expect(env.logLevel).toBe('info')
+    expect(env.enableStackLogs).toBe(false)
+  })
+
+  it('STACK_IN_LOGS=true 可在受控环境临时开启堆栈日志', () => {
+    const env = parseAndValidateEnv({
+      ...base,
+      NODE_ENV: 'staging',
+      CORS_ORIGINS: 'https://staging.example.com',
+      STACK_IN_LOGS: 'true',
+    })
+
+    expect(env.enableStackLogs).toBe(true)
+  })
+
+  it('缺少 DATABASE_URL 时拒绝启动', () => {
+    expect(() => parseAndValidateEnv({ NODE_ENV: 'development' })).toThrow(EnvValidationError)
+  })
+
+  it('非法 NODE_ENV 与 PORT 被拒绝', () => {
+    expect(() => parseAndValidateEnv({ ...base, NODE_ENV: 'demo' })).toThrow(EnvValidationError)
+    expect(() => parseAndValidateEnv({ ...base, PORT: 'not-a-number' })).toThrow(EnvValidationError)
+    expect(() => parseAndValidateEnv({ ...base, PORT: '70000' })).toThrow(EnvValidationError)
+  })
+
+  it('布尔变量接受 true / false / 1 / 0 字符串', () => {
+    expect(parseAndValidateEnv({ ...base, TRUST_PROXY: 'true' }).trustProxy).toBe(true)
+    expect(parseAndValidateEnv({ ...base, TRUST_PROXY: '1' }).trustProxy).toBe(true)
+    expect(parseAndValidateEnv({ ...base, TRUST_PROXY: 'false' }).trustProxy).toBe(false)
+    expect(parseAndValidateEnv({ ...base }).trustProxy).toBe(false)
+  })
+})

@@ -1,0 +1,102 @@
+# API 规范
+
+统一 API 服务（`apps/api-server`）的接口契约。基础路径 `/api/v1`，健康检查额外暴露于根路径 `/health`。
+
+## 响应结构
+
+所有接口（含错误）都返回统一信封，类型定义见 `packages/types/src/index.ts`。
+
+成功：
+
+```json
+{ "success": true, "data": {}, "message": null }
+```
+
+失败：
+
+```json
+{ "success": false, "data": null, "error": { "code": "ERROR_CODE", "message": "可读错误信息" } }
+```
+
+`error.details` 可选，仅承载结构化补充信息（如字段级校验错误）；生产环境不包含堆栈与内部路径。
+
+## 错误码
+
+| code                   | HTTP | 语义                                            |
+| ---------------------- | ---- | ----------------------------------------------- |
+| `VALIDATION_ERROR`     | 400  | 请求参数校验失败（details.fields 为字段级错误） |
+| `AUTHENTICATION_ERROR` | 401  | 未登录或凭证失效（P1 启用）                     |
+| `AUTHORIZATION_ERROR`  | 403  | 无权限（P1 启用）                               |
+| `NOT_FOUND`            | 404  | 资源或路由不存在                                |
+| `CONFLICT`             | 409  | 资源状态冲突                                    |
+| `RATE_LIMITED`         | 429  | 触发限流，附带 `Retry-After` 头                 |
+| `SERVICE_UNAVAILABLE`  | 503  | 依赖不可用（如数据库连接失败）                  |
+| `INTERNAL_ERROR`       | 500  | 服务器内部错误（原始信息只进日志）              |
+
+## 请求 ID
+
+- 每个请求获得唯一 `X-Request-Id` 响应头；
+- 客户端可传入 `x-request-id`（8-64 位 `[A-Za-z0-9_.-]`）复用自己的标识，非法格式会被忽略并重新生成；
+- 服务端日志全链路携带 requestId，可用于一次请求的完整追踪。
+
+## 当前接口（P0）
+
+| 方法 | 路径                   | 说明                                            |
+| ---- | ---------------------- | ----------------------------------------------- |
+| GET  | `/health`              | 存活探针（根路径，供 Nginx/LB）                 |
+| GET  | `/health/ready`        | 就绪探针（含数据库 SELECT 1 检查，失败 503）    |
+| GET  | `/api/v1`              | API 索引：名称、版本、环境、端点清单            |
+| GET  | `/api/v1/health`       | 同 `/health`（版本化路径）                      |
+| GET  | `/api/v1/health/ready` | 同 `/health/ready`（版本化路径）                |
+| GET  | `/api/v1/system/info`  | 系统信息：服务名、版本、环境、Node 版本、uptime |
+
+### 响应示例
+
+`GET /api/v1/health`：
+
+```json
+{
+  "success": true,
+  "data": {
+    "status": "ok",
+    "service": "api-server",
+    "version": "0.1.0",
+    "environment": "development",
+    "timestamp": "2026-09-05T08:00:00.000Z",
+    "uptimeSeconds": 128
+  },
+  "message": null
+}
+```
+
+`GET /api/v1/system/info`：
+
+```json
+{
+  "success": true,
+  "data": {
+    "service": "api-server",
+    "version": "0.1.0",
+    "environment": "development",
+    "nodeVersion": "v20.11.0",
+    "uptimeSeconds": 128
+  },
+  "message": null
+}
+```
+
+## 通用行为
+
+- **限流**：全局限流，窗口与阈值由 `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX` 控制（默认 60s / 300 次），超限返回 429 + `Retry-After`
+- **CORS**：仅允许 `CORS_ORIGINS` 白名单来源；staging / production 未配置白名单时服务拒绝启动
+- **请求体**：仅接受 `application/json`，上限 `BODY_LIMIT`（默认 1mb）
+- **安全头**：Helmet 默认策略（含 `X-Content-Type-Options`、HSTS 前置配置等）
+
+## 扩展约定
+
+后续业务接口（`/api/v1/auth`、`/api/v1/users`、`/api/v1/projects`、`/api/v1/diagrams` …）：
+
+1. 在 `apps/api-server/src/routes/` 新建 `xxx.routes.ts` 并挂载到 `/api/v1`
+2. 响应一律通过 `sendSuccess` / `sendFailure` 构造，错误一律抛 `AppError` 子类
+3. 输入一律通过 `validate({ body / query / params })` 声明 zod Schema
+4. 更新本文档与 `GET /api/v1` 的端点索引

@@ -1,0 +1,18 @@
+{
+  "name": "@digitalscopelab/utils",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DigitalScopeLab 通用工具函数（无框架依赖，前后端均可使用）",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@digitalscopelab/config": "workspace:*",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.2"
+  }
+}

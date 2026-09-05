@@ -1,0 +1,49 @@
+{
+  "name": "digitalscopelab-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DigitalScopeLab 平台工程 Monorepo：主站、DigitalScope Diagram、管理后台与统一 API 服务",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "postinstall": "node scripts/sync-version.mjs",
+    "dev": "pnpm -r --parallel dev",
+    "dev:main": "pnpm --filter @digitalscopelab/main-web dev",
+    "dev:diagram": "pnpm --filter @digitalscopelab/diagram-web dev",
+    "dev:admin": "pnpm --filter @digitalscopelab/admin-web dev",
+    "dev:api": "pnpm --filter @digitalscopelab/api-server dev",
+    "build": "pnpm -r build",
+    "build:staging": "pnpm -r build:staging",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit -p tsconfig.json && pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:generate": "pnpm --filter @digitalscopelab/api-server db:generate",
+    "db:push": "pnpm --filter @digitalscopelab/api-server db:push",
+    "db:migrate": "pnpm --filter @digitalscopelab/api-server db:migrate",
+    "db:migrate:dev": "pnpm --filter @digitalscopelab/api-server db:migrate:dev",
+    "db:studio": "pnpm --filter @digitalscopelab/api-server db:studio",
+    "start:api": "pnpm --filter @digitalscopelab/api-server start",
+    "version:sync": "node scripts/sync-version.mjs"
+  },
+  "dependencies": {
+    "@digitalscopelab/config": "workspace:*"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.25.0",
+    "@types/node": "^22.20.1",
+    "eslint": "^9.25.0",
+    "eslint-config-prettier": "^10.1.2",
+    "eslint-plugin-vue": "^9.33.0",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.31.0",
+    "vitest": "^3.1.2"
+  }
+}

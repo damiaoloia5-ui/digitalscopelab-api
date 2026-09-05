@@ -1,0 +1,85 @@
+/**
+ * DigitalScopeLab 统一 API 契约类型。
+ *
+ * 所有 /api/v1 接口（以及根路径 /health）都遵循这里定义的响应结构，
+ * 前端应用与 api-server 共享本文件，避免两端结构漂移。
+ */
+
+export const API_PREFIX = '/api/v1' as const
+
+export type ApiEnvironment = 'development' | 'test' | 'staging' | 'production'
+
+export const API_ERROR_CODES = {
+  VALIDATION_ERROR: 'VALIDATION_ERROR',
+  AUTHENTICATION_ERROR: 'AUTHENTICATION_ERROR',
+  AUTHORIZATION_ERROR: 'AUTHORIZATION_ERROR',
+  NOT_FOUND: 'NOT_FOUND',
+  CONFLICT: 'CONFLICT',
+  RATE_LIMITED: 'RATE_LIMITED',
+  SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
+  INTERNAL_ERROR: 'INTERNAL_ERROR',
+} as const
+
+export type ApiErrorCode = (typeof API_ERROR_CODES)[keyof typeof API_ERROR_CODES]
+
+export interface ApiErrorBody {
+  code: ApiErrorCode
+  message: string
+  /** 结构化补充信息（如字段级校验错误）；生产环境不会包含堆栈等敏感内容 */
+  details?: unknown
+}
+
+export interface ApiSuccess<TData> {
+  success: true
+  data: TData
+  message: string | null
+}
+
+export interface ApiFailure {
+  success: false
+  data: null
+  error: ApiErrorBody
+}
+
+export type ApiResponse<TData> = ApiSuccess<TData> | ApiFailure
+
+/** GET /health 与 GET /api/v1/health */
+export interface HealthData {
+  status: 'ok'
+  service: string
+  version: string
+  environment: ApiEnvironment
+  timestamp: string
+  uptimeSeconds: number
+}
+
+/** GET /health/ready 与 GET /api/v1/health/ready */
+export interface ReadinessData {
+  status: 'ok'
+  checks: {
+    database: 'up' | 'down'
+  }
+}
+
+/** GET /api/v1/system/info */
+export interface SystemInfoData {
+  service: string
+  version: string
+  environment: ApiEnvironment
+  nodeVersion: string
+  uptimeSeconds: number
+}
+
+/** GET /api/v1 接口索引 */
+export interface ApiIndexEndpoint {
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  path: string
+  summary: string
+}
+
+export interface ApiIndexData {
+  name: string
+  version: string
+  environment: ApiEnvironment
+  endpoints: ApiIndexEndpoint[]
+}

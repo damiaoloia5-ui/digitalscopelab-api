@@ -1,0 +1,48 @@
+import { APP_VERSION } from '@digitalscopelab/config'
+
+import { EnvValidationError, getEnv } from './config/env'
+
+async function main(): Promise<void> {
+  // 环境校验放在最前：配置缺失时直接终止启动，而不是拖到请求阶段才失败
+  const env = getEnv()
+
+  const { createApp } = await import('./app')
+  const { logger } = await import('./lib/logger')
+  const { disconnectPrisma } = await import('./lib/prisma')
+  const { registerGracefulShutdown } = await import('./lib/shutdown')
+
+  const app = createApp()
+  const server = app.listen(env.port, () => {
+    logger.info('server_started', {
+      service: 'api-server',
+      version: APP_VERSION,
+      environment: env.nodeEnv,
+      port: env.port,
+      pid: process.pid,
+    })
+  })
+
+  registerGracefulShutdown(server, { name: 'api-server', onClose: disconnectPrisma, logger })
+
+  process.on('uncaughtException', (error) => {
+    logger.error('uncaught_exception', {}, error)
+    process.exit(1)
+  })
+
+  process.on('unhandledRejection', (reason) => {
+    logger.error(
+      'unhandled_rejection',
+      {},
+      reason instanceof Error ? reason : new Error(String(reason)),
+    )
+  })
+}
+
+main().catch((error: unknown) => {
+  if (error instanceof EnvValidationError) {
+    console.error(`\n${error.message}\n`)
+  } else {
+    console.error('服务启动失败：', error)
+  }
+  process.exitCode = 1
+})

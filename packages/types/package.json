@@ -1,0 +1,17 @@
+{
+  "name": "@digitalscopelab/types",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DigitalScopeLab 共享 TypeScript 类型：统一 API 契约",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@digitalscopelab/config": "workspace:*",
+    "typescript": "^5.8.3"
+  }
+}

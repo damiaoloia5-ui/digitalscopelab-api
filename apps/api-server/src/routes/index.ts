@@ -1,0 +1,32 @@
+import { Router } from 'express'
+
+import { APP_VERSION } from '@digitalscopelab/config'
+
+import { getEnv } from '../config/env'
+import { sendSuccess } from '../lib/response'
+import { healthRouter } from './health.routes'
+import { systemRouter } from './system.routes'
+
+export { healthRouter } from './health.routes'
+
+/**
+ * /api/v1 路由聚合。
+ * 后续业务（auth、users、projects、diagrams…）在此追加对应的 xxx.routes.ts。
+ */
+export const apiV1Router = Router()
+
+apiV1Router.get('/', (_req, res) => {
+  sendSuccess(res, {
+    name: 'DigitalScopeLab API',
+    version: APP_VERSION,
+    environment: getEnv().nodeEnv,
+    endpoints: [
+      { method: 'GET', path: '/api/v1/health', summary: '健康检查（存活）' },
+      { method: 'GET', path: '/api/v1/health/ready', summary: '健康检查（就绪，含数据库状态）' },
+      { method: 'GET', path: '/api/v1/system/info', summary: '系统信息' },
+    ],
+  })
+})
+
+apiV1Router.use('/health', healthRouter)
+apiV1Router.use('/system', systemRouter)

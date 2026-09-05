@@ -1,0 +1,17 @@
+{
+  "name": "@digitalscopelab/diagram-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DigitalScope Diagram 领域核心层（P0 仅建立包边界，能力随后续阶段在此实现）",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@digitalscopelab/config": "workspace:*",
+    "typescript": "^5.8.3"
+  }
+}

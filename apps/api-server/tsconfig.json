@@ -1,0 +1,4 @@
+{
+  "extends": "@digitalscopelab/config/tsconfig/node-app.json",
+  "include": ["src/**/*", "test/**/*", "tsup.config.ts"]
+}
