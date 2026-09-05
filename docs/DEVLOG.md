@@ -215,3 +215,10 @@
 - **主要完成**（ADR-011）：NodeGeometryIndex（O(N) 几何缓存，消除 O(E×N)；200 实体全边路由实测 2.5ms）；障碍感知 H-V-H 折线（中点竖直段避障：候选搜索→无解外绕）；自环路由（外侧成环，折点全部位于矩形之外——几何断言验证）；parallel 边 12px 错峰（画布/导出同 lane）；基数端点标签（语义驱动 1/0..1/N/0..N，画布 + SVG/PNG 导出同几何渲染）；几何断言库（rectanglesOverlap / segmentIntersectsRect / parsePathPoints）；导出 bounds 含标签留白（PADDING 48）。8 项几何测试（LR/TB 布局后边不穿无关节点、节点不重叠、自环几何、基数标签）+ 50/100/200 实体性能基线（parse ≤12ms / layout ≤59ms / route ≤2.5ms）。
 - **测试结果**：verify 全绿（259 测试 / 4 构建）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · R7 — 陈氏 ER 图（Chen Notation）
+
+- **主要完成**（ADR-012）：`projectChen`（v2 语义纯投影——实体/关系菱形/属性椭圆族；关联表策略 AUTO/KEEP/CONVERT + per-entity 覆盖；保守检测不误折叠业务实体；payload → 关系属性）；Chen 布局引擎（ELK 二部图分层 + 菱形中点回退 + 属性极角环绕避让外扩；间距调优后 0 重叠实测）；ChenCanvas 渲染器（矩形/双矩形弱实体、菱形/双菱形标识关系、属性椭圆：key 下划线 / multivalued 双椭圆 / derived 虚线、participation 单/双线、端点基数标签、形状拖拽写回 chen 视图、滚轮缩放）；表示法切换（工具栏按钮 + setNotationCommand，双视图坐标分离切回不丢）；Chen 专属语义编辑（弱实体开关进属性面板；关系语义编辑沿用 v2 命令）。
+- **浏览器实测**：示例图 → Chen（4 实体/3 菱形/15 属性椭圆/21 连线）→ 整理 ◇（0 形状重叠）→ 切关系型（4 节点/3 边坐标保留）→ 切回 Chen（22 形状坐标保留）→ Ctrl+Z 撤销布局。
+- **测试结果**：11 项 Chen 投影测试（折叠/属性种类/弱实体/端点标签/语义编辑联动/自引用/切换坐标分离/策略覆盖）；verify 全绿（270 测试 / 4 构建）。
+- **Commit**：见 git log。

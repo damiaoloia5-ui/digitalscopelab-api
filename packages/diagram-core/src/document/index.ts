@@ -60,3 +60,11 @@ export type {
 } from './commands-v2'
 export { positionOf, projectRelational, projectRelationalDocument } from './projection'
 export type { RelationalProjection } from './projection'
+export { projectChen, foldedJunctionEntityIds, junctionDecisions, chenPositionsFrom } from './chen'
+export type {
+  ChenAttribute,
+  ChenAttributeKind,
+  ChenEntity,
+  ChenGraph,
+  ChenRelationship,
+} from './chen'
