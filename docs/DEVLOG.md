@@ -57,3 +57,13 @@
 - **浏览器验收发现并修复的真实缺陷**：微信轮询 1.5s 与认证端点 20 次/分钟限流冲突导致 429——将取票/轮询端点豁免认证限流（随机票据 + 只读，仍受全局限流），凭据类端点保留严格限流。
 - **遗留**：视觉微调（muted 文本对比度、解绑入口辨识度）记 Backlog；真实微信/短信/邮件 Provider 待 Credentials。
 - **Commit**：见 git log。
+
+## 2026-09-05 · Phase 3 — SQL Parser（MySQL DDL）
+
+- **主要完成**：diagram-core `src/sql/` 四模块——词法分析（反引号标识符/转义字符串/三种注释/科学计数法/行列定位）、递归下降解析器（列定义全特性：类型含 UNSIGNED/ENUM/SET/DECIMAL(m,s)、NOT NULL/DEFAULT/CURRENT_TIMESTAMP(n)/AUTO_INCREMENT/COMMENT/GENERATED AS/COLLATE；表级 PRIMARY KEY/UNIQUE/INDEX/FULLTEXT/CONSTRAINT FOREIGN KEY 含 ON DELETE/UPDATE 全部五种动作、索引前缀与排序；IF NOT EXISTS、库名前缀、表选项含 COMMENT 捕获；非 CREATE TABLE 语句跳过记 issue、坏语句错误恢复继续解析）；ER 中间模型（PK/UNIQUE 标记归一、表级+列级 FK 统一为关系、单列 FK 回填字段指向、悬空引用策略化、类型规范化显示）。
+- **架构/数据库变化**：无后端变化；diagram-core 新增 29 项测试（真实课设四表样例、错误恢复、边界）。
+- **新增依赖**：无运行时依赖。
+- **测试结果**：verify 全绿（130 测试 / 4 构建）。
+- **调试记录**：修复 5 个真实解析缺陷——SET NULL/SET DEFAULT 分支 token 消费错位、IF NOT EXISTS 未消费 IF、科学计数法符号丢失、表选项循环吞掉下一条语句（skipSemis 越权）、非 CREATE 分支双重复原吃掉后续语句。
+- **遗留**：PostgreSQL 等其他方言（Parser 按方言分发预留）；多列 UNIQUE 在字段级仅标记单列。
+- **Commit**：见 git log。

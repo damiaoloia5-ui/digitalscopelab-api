@@ -28,7 +28,7 @@ digitalscopelab-platform/
 
 - 前端三应用 → `packages/ui`（设计系统）、`packages/config`（版本号）；diagram-web / admin-web → `packages/api-client`（统一 API 客户端）
 - api-server → `packages/types`（响应契约）、`packages/utils`（日志脱敏、手机号脱敏等）、`packages/config`（版本号）
-- `packages/diagram-core` 保持零依赖（纯领域层）
+- `packages/diagram-core` 除开发依赖（vitest）外零运行时依赖；P3 起承载 MySQL DDL 解析器（`src/sql/`：tokenizer / parser / ast / er-model）
 
 所有内部依赖使用 `workspace:*` 协议。共享原则：**只有真正跨应用复用的内容才进 packages**，业务页面组件留在各自 app。
 
