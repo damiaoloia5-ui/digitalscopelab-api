@@ -72,7 +72,7 @@ const envSchema = z.object({
   CORS_ORIGINS: z.string().default(''),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).optional(),
   TRUST_PROXY: booleanFlag(false),
-  BODY_LIMIT: z.string().min(1).default('1mb'),
+  BODY_LIMIT: z.string().min(1).default('3mb'), // 略大于 2MB 文档上限，避免 413 倒挂
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),

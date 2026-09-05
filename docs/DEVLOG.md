@@ -191,3 +191,9 @@
 - **主要完成**：Provider Registry（SMS/WECHAT/EMAIL_PROVIDER ∈ mock|tencent|wechat|disabled；production 默认 disabled、显式 mock 或缺凭据均启动失败——接入 env fail-fast）；验证码先发送后落库（失败不消耗冷却/限额，实测通过）；BIND/PASSWORD 用途验证码全部要求登录（新端点 /sms/bind-send、/password/send-code、email/send 加鉴权）；PASSWORD 用途形成完整闭环（首设密码专用，与 LOGIN 用途隔离且测试互斥）；渠道判别 schema（discriminated union：PHONE↔手机号、EMAIL↔邮箱，跨传 400）；微信票据一次性消费（consumeTicket，登录/绑定重放均 401，他人票据不可窃取）；会话写放大治理（lastSeenAt 10 分钟节流 + 续期条件写，实测连续请求不重复写）；/auth/capabilities 公开端点（前端隐藏禁用登录方式）；LoginGuard 保留。旧 auth.providers/wechat.provider 删除，测试套件全面迁移 + 18 项新加固测试。
 - **测试结果**：verify 全绿（214 测试 / 4 构建）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · R3 — 数据生命周期与 SQLite 加固
+
+- **主要完成**：retention 集中定义（VerificationCode 30d / 过期 Session 14d / AnalyticsEvent 90d / 软删 Project·Diagram 30d 物理清理 / AdminActionLog 365d）；`maintenance.ts`（--dry-run 计划 → 分批执行（500/批，出错即停，无大事务）；软删先 Diagram 后 Project 级联）；SQLite PRAGMA 启动应用（WAL + busy_timeout=5000 + foreign_keys=ON，幂等，logger 记录；durability 说明：WAL+synchronous 默认 NORMAL 级别下崩溃可能丢最近事务但不损坏库——对 1GB 单机可接受，已写入 DATABASE.md）；BODY_LIMIT 默认 3mb 对齐文档 2MiB（且按 UTF-8 字节 Buffer.byteLength 校验，修复 413 倒挂）；根脚本 `maintenance:cleanup[:run]`。
+- **测试结果**：4 项新测试（计划/分批清理/保留期保护/PRAGMA 生效）；真实 dry-run 输出正确；verify 全绿（218 测试 / 4 构建）。
+- **Commit**：见 git log。

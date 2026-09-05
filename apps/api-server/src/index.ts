@@ -10,6 +10,11 @@ async function main(): Promise<void> {
   const { logger } = await import('./lib/logger')
   const { disconnectPrisma } = await import('./lib/prisma')
   const { registerGracefulShutdown } = await import('./lib/shutdown')
+  const { applySqlitePragmas } = await import('./scripts/maintenance')
+
+  // SQLite 加固：WAL（读写并发）+ busy_timeout + foreign_keys，失败记录不阻塞启动
+  const pragmas = await applySqlitePragmas()
+  logger.info('sqlite_pragmas', { ...pragmas })
 
   const app = createApp()
   const server = app.listen(env.port, () => {

@@ -11,7 +11,7 @@ import { NotFoundError, ValidationError } from '../../lib/errors'
  * - 文档：写入与读出都经过 diagram-core 反序列化（迁移 + 校验），非法结构在边界拒绝。
  */
 
-const MAX_DOCUMENT_CHARS = 2 * 1024 * 1024 // 2MB，远超正常 ER 图
+const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024 // 2 MiB（UTF-8 字节），HTTP body 上限 3mb 略大于此
 
 export interface ProjectSummary {
   id: string
@@ -204,7 +204,7 @@ function validateDocumentPayload(document: unknown) {
     throw new ValidationError('document 必须是 DiagramDocument 对象')
   }
   const text = JSON.stringify(document)
-  if (text.length > MAX_DOCUMENT_CHARS) {
+  if (Buffer.byteLength(text, 'utf8') > MAX_DOCUMENT_BYTES) {
     throw new ValidationError('文档过大（超过 2MB）')
   }
   try {
