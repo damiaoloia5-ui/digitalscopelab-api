@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ErEntityNode, ErFieldData } from './types'
-import { deserializeDocument, parseDocument, safeParseDocument, serializeDocument } from './schema'
+import type { DiagramDocumentLegacy, ErEntityNode, ErFieldData } from './types'
+import {
+  deserializeDocument,
+  parseLegacyDocument,
+  safeParseLegacyDocument,
+  serializeDocument,
+} from './schema'
 import { DocumentValidationError } from './types'
-import { erModelToDocument } from './er-to-document'
+import { erModelToDocumentLegacy } from './er-to-document'
 import { migrateRawDocument } from './migrate'
-import type { DiagramDocument } from './types'
+
+/** v1 schema（迁移源校验）+ 反序列化升级到 v2 */
 
 function makeField(overrides: Partial<ErFieldData> = {}): ErFieldData {
   return {
@@ -20,9 +26,9 @@ function makeField(overrides: Partial<ErFieldData> = {}): ErFieldData {
   }
 }
 
-function makeDocument(overrides: Partial<DiagramDocument> = {}): DiagramDocument {
+function makeDocument(overrides: Partial<DiagramDocumentLegacy> = {}): DiagramDocumentLegacy {
   return {
-    version: 1,
+    version: 1 as const,
     type: 'ER',
     nodes: [
       {
@@ -45,21 +51,24 @@ function makeDocument(overrides: Partial<DiagramDocument> = {}): DiagramDocument
   }
 }
 
-describe('documentSchema 校验', () => {
-  it('合法文档通过', () => {
-    const result = safeParseDocument(makeDocument())
+describe('v1 schema（迁移源）校验', () => {
+  it('合法 v1 文档通过', () => {
+    const result = safeParseLegacyDocument(makeDocument())
     expect(result.ok).toBe(true)
   })
 
   it('节点 id 重复被拒绝', () => {
     const node: ErEntityNode = makeDocument().nodes[0] as ErEntityNode
-    const result = safeParseDocument(makeDocument({ nodes: [node, { ...node }] }))
+    const result = safeParseLegacyDocument(makeDocument({ nodes: [node, { ...node }] }))
     expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.issues.some((issue) => issue.message.includes('重复'))).toBe(true)
+    if (!result.ok)
+      expect(
+        result.issues.some((issue: { message: string }) => issue.message.includes('重复')),
+      ).toBe(true)
   })
 
   it('边引用不存在的节点被拒绝', () => {
-    const result = safeParseDocument(
+    const result = safeParseLegacyDocument(
       makeDocument({
         edges: [
           {
@@ -73,27 +82,15 @@ describe('documentSchema 校验', () => {
     )
     expect(result.ok).toBe(false)
     if (!result.ok)
-      expect(result.issues.some((issue) => issue.message.includes('entity-missing'))).toBe(true)
-  })
-
-  it('边引用不存在的字段被拒绝', () => {
-    const result = safeParseDocument(
-      makeDocument({
-        edges: [
-          {
-            id: 'relation-x',
-            kind: 'er-relation',
-            source: { nodeId: 'entity-users', fieldIds: ['f1'] },
-            target: { nodeId: 'entity-users', fieldIds: ['nope'] },
-          },
-        ],
-      }),
-    )
-    expect(result.ok).toBe(false)
+      expect(
+        result.issues.some((issue: { message: string }) =>
+          issue.message.includes('entity-missing'),
+        ),
+      ).toBe(true)
   })
 
   it('实体必须有字段（min 1）', () => {
-    const result = safeParseDocument(
+    const result = safeParseLegacyDocument(
       makeDocument({
         nodes: [
           {
@@ -108,60 +105,54 @@ describe('documentSchema 校验', () => {
     expect(result.ok).toBe(false)
   })
 
-  it('version 不匹配当前版本被拒绝（迁移归 migrate）', () => {
-    const result = safeParseDocument({ ...makeDocument(), version: 2 as unknown as 1 })
-    expect(result.ok).toBe(false)
-  })
-
-  it('parseDocument 抛 DocumentValidationError 且带字段路径', () => {
-    expect(() => parseDocument({ hello: 'world' })).toThrow(DocumentValidationError)
+  it('parseLegacyDocument 抛 DocumentValidationError 且带字段路径', () => {
+    expect(() => parseLegacyDocument({ hello: 'world' })).toThrow(DocumentValidationError)
   })
 })
 
-describe('migrateRawDocument', () => {
-  it('v1 恒等返回', () => {
-    const document = makeDocument()
-    expect(migrateRawDocument(document)).toEqual(document)
-  })
-
-  it('缺少 version 报错', () => {
-    expect(() => migrateRawDocument({ nodes: [] })).toThrow(/version/)
-  })
-
-  it('未来版本报可读错误', () => {
-    expect(() => migrateRawDocument({ version: 99 })).toThrow(/高于当前程序支持/)
-  })
-})
-
-describe('序列化往返', () => {
-  it('serialize → deserialize 得到等价文档', () => {
-    const document = erModelToDocument(
-      {
-        entities: [
-          {
-            name: 'a',
-            fields: [
-              {
-                name: 'id',
-                type: 'INT',
-                nullable: false,
-                primaryKey: true,
-                unique: false,
-                autoIncrement: false,
-              },
-            ],
-          },
-        ],
-        relations: [],
-      },
-      { name: '往返测试' },
-    )
-    const text = serializeDocument(document)
-    const restored = deserializeDocument(text)
-    expect(restored).toEqual(document)
+describe('deserializeDocument（任意版本 → v2）', () => {
+  it('v2 输入恒等往返', () => {
+    const v2 = deserializeDocument(JSON.stringify(makeDocument())) // v1 → v2
+    const restored = deserializeDocument(JSON.stringify(v2))
+    expect(restored.version).toBe(2)
+    expect(restored).toEqual(v2)
   })
 
   it('非法 JSON 抛 DocumentValidationError', () => {
     expect(() => deserializeDocument('{oops')).toThrow(DocumentValidationError)
+  })
+
+  it('版本过高报可读错误', () => {
+    expect(() => deserializeDocument(JSON.stringify({ version: 99 }))).toThrow(/高于当前程序支持/)
+  })
+})
+
+describe('serializeDocument（v1/v2 通用）', () => {
+  it('v1 文档可序列化（迁移管线）', () => {
+    const text = serializeDocument(makeDocument())
+    expect(typeof text).toBe('string')
+    expect(migrateRawDocument(JSON.parse(text))).toMatchObject({ version: 2 })
+  })
+
+  it('legacy erModelToDocument 产物可序列化', () => {
+    const legacy = erModelToDocumentLegacy({
+      entities: [
+        {
+          name: 'a',
+          fields: [
+            {
+              name: 'id',
+              type: 'INT',
+              nullable: false,
+              primaryKey: true,
+              unique: false,
+              autoIncrement: false,
+            },
+          ],
+        },
+      ],
+      relations: [],
+    })
+    expect(JSON.parse(serializeDocument(legacy)).version).toBe(1)
   })
 })

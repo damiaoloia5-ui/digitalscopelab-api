@@ -1,34 +1,62 @@
-/** DiagramDocument 领域模型入口（ADR-002） */
+/** DiagramDocument 领域模型入口（R5：v2 语义模型 + 双 notation 视图） */
 
 export * from './types'
 export {
-  documentSchema,
   deserializeDocument,
-  parseDocument,
-  safeParseDocument,
+  documentSchema,
+  parseLegacyDocument,
+  safeParseLegacyDocument,
   serializeDocument,
 } from './schema'
-export type { SafeParseResult } from './schema'
+export type { LegacySafeParseResult } from './schema'
+export { documentV2Schema, migrateV1ToV2, parseDocumentV2, safeParseDocumentV2 } from './schema-v2'
+export type {
+  AttributeKind,
+  ChenLayoutOptions,
+  DiagramDocumentV2,
+  ErEntitySemantics,
+  ErFieldSemantics,
+  ErRelationSemantics,
+  ErSemanticModel,
+  ErViewStates,
+  JunctionPolicy,
+  NotationId,
+  NotationViewState,
+  Participation,
+  ViewportState,
+} from './semantics'
 export { migrateDocument, migrateRawDocument, SUPPORTED_INPUT_VERSIONS } from './migrate'
-export { createFieldId, createId, erModelToDocument } from './er-to-document'
+export {
+  createFieldId,
+  createId,
+  erModelToDocument,
+  erModelToDocumentLegacy,
+} from './er-to-document'
 export type { ToDocumentOptions } from './er-to-document'
 export {
+  addEntityCommand,
   addFieldCommand,
-  createRemoveFieldCascadeCommand,
-  addNodeCommand,
   addRelationCommand,
   applyLayoutCommand,
   createCommandStack,
-  moveNodeCommand,
-  removeFieldCommand,
-  removeNodeCommand,
+  createRemoveFieldCascadeCommand,
+  moveElementCommand,
+  removeEntitySnapshotCommand,
   removeRelationCommand,
   renameDocumentCommand,
   setEntityCommentCommand,
   setEntityNameCommand,
+  setEntityWeakCommand,
+  setNotationCommand,
+  setRelationSemanticsCommand,
   setViewportCommand,
-  updateField,
   updateFieldCommand,
-  updateNode,
-} from './commands'
-export type { CommandStack, DiagramCommand } from './commands'
+} from './commands-v2'
+export type {
+  CommandStack,
+  DiagramCommand,
+  ElementMove,
+  RelationSemanticsPatch,
+} from './commands-v2'
+export { positionOf, projectRelational, projectRelationalDocument } from './projection'
+export type { RelationalProjection } from './projection'

@@ -1,6 +1,14 @@
 import type { ErModel } from '../sql/er-model'
 
-import type { DiagramDocument, ErEntityNode, ErFieldData, ErRelationEdge, Point } from './types'
+import { migrateV1ToV2 } from './schema-v2'
+import type { DiagramDocumentV2 } from './semantics'
+import type {
+  DiagramDocumentLegacy,
+  ErEntityNode,
+  ErFieldData,
+  ErRelationEdge,
+  Point,
+} from './types'
 
 /**
  * ER 中间模型 → DiagramDocument v1。
@@ -56,10 +64,10 @@ export interface ToDocumentOptions {
   now?: () => string
 }
 
-export function erModelToDocument(
+export function erModelToDocumentLegacy(
   model: ErModel,
   options: ToDocumentOptions = {},
-): DiagramDocument {
+): DiagramDocumentLegacy {
   const now = options.now ?? (() => new Date().toISOString())
   const timestamp = now()
   const usedIds = new Set<string>()
@@ -160,7 +168,7 @@ export function erModelToDocument(
   }
 
   return {
-    version: 1,
+    version: 1 as const,
     type: 'ER',
     nodes,
     edges,
@@ -173,4 +181,15 @@ export function erModelToDocument(
       source: 'sql-import',
     },
   }
+}
+
+/* ---------------- v2 主入口（R5） ---------------- */
+
+/** ER 模型 → DiagramDocument v2（semantic + 关系网格初始位 + 空 Chen 视图） */
+export function erModelToDocument(
+  model: ErModel,
+  options: ToDocumentOptions = {},
+): DiagramDocumentV2 {
+  const legacy = erModelToDocumentLegacy(model, options)
+  return migrateV1ToV2(legacy)
 }

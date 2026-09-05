@@ -1,8 +1,9 @@
 import { z } from 'zod'
 
-import { migrateRawDocument } from './migrate'
-import { CURRENT_DOCUMENT_VERSION, DocumentValidationError } from './types'
-import type { DiagramDocument, DocumentValidationIssue } from './types'
+import type { DiagramDocumentV2 } from './semantics'
+import { migrateDocument } from './migrate'
+import { DocumentValidationError } from './types'
+import type { DiagramDocumentLegacy, DocumentValidationIssue } from './types'
 
 /**
  * DiagramDocument v1 zod schema。
@@ -60,7 +61,7 @@ const relationEdgeSchema = z.object({
 
 export const documentSchema = z
   .object({
-    version: z.literal(CURRENT_DOCUMENT_VERSION),
+    version: z.literal(1),
     type: z.literal('ER'),
     nodes: z.array(entityNodeSchema),
     edges: z.array(relationEdgeSchema),
@@ -137,20 +138,14 @@ export const documentSchema = z
 
 export type DocumentSchemaOutput = z.infer<typeof documentSchema>
 
-/** 解析并校验（抛 DocumentValidationError） */
-export function parseDocument(raw: unknown): DiagramDocument {
-  const result = safeParseDocument(raw)
-  if (!result.ok) throw new DocumentValidationError(result.issues)
-  return result.document
-}
+export type LegacySafeParseResult =
+  { ok: true; document: DiagramDocumentLegacy } | { ok: false; issues: DocumentValidationIssue[] }
 
-export type SafeParseResult =
-  { ok: true; document: DiagramDocument } | { ok: false; issues: DocumentValidationIssue[] }
-
-export function safeParseDocument(raw: unknown): SafeParseResult {
+/** v1 结构校验（迁移源） */
+export function safeParseLegacyDocument(raw: unknown): LegacySafeParseResult {
   const parsed = documentSchema.safeParse(raw)
   if (parsed.success) {
-    return { ok: true, document: parsed.data as DiagramDocument }
+    return { ok: true, document: parsed.data as DiagramDocumentLegacy }
   }
   return {
     ok: false,
@@ -161,19 +156,25 @@ export function safeParseDocument(raw: unknown): SafeParseResult {
   }
 }
 
-/** 序列化为稳定 JSON（键序即对象定义序） */
-export function serializeDocument(document: DiagramDocument): string {
+/** 序列化为稳定 JSON（v1/v2 通用） */
+export function serializeDocument(document: DiagramDocumentLegacy | DiagramDocumentV2): string {
   return JSON.stringify(document, null, 2)
 }
 
-/** 反序列化：JSON.parse → 迁移 → 校验 */
-export function deserializeDocument(text: string): DiagramDocument {
+/** v1 结构校验（迁移源；抛 DocumentValidationError） */
+export function parseLegacyDocument(raw: unknown): DiagramDocumentLegacy {
+  const result = safeParseLegacyDocument(raw)
+  if (!result.ok) throw new DocumentValidationError(result.issues)
+  return result.document
+}
+
+/** 反序列化（任意受支持版本 → 当前 v2） */
+export function deserializeDocument(text: string): DiagramDocumentV2 {
   let raw: unknown
   try {
     raw = JSON.parse(text)
   } catch {
     throw new DocumentValidationError([{ path: '(root)', message: '不是合法的 JSON 文本' }])
   }
-  const migrated = migrateRawDocument(raw)
-  return parseDocument(migrated)
+  return migrateDocument(raw)
 }

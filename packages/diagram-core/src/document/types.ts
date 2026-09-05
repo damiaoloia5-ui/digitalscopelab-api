@@ -10,7 +10,7 @@
  * 在 schema 层扩展判别联合，不改外层结构。
  */
 
-export const CURRENT_DOCUMENT_VERSION = 1 as const
+export const CURRENT_DOCUMENT_VERSION = 2 as const
 
 /** 图类型（开放集合，当前仅 ER） */
 export type DiagramType = 'ER'
@@ -45,7 +45,7 @@ export interface DocumentMetadata {
   createdAt: string
   updatedAt: string
   /** 文档来源 */
-  source: 'sql-import' | 'manual' | 'import' | 'cloud'
+  source: 'sql-import' | 'manual' | 'import' | 'cloud' | 'migration'
 }
 
 /* ---------------- ER 节点与边 ---------------- */
@@ -108,8 +108,9 @@ export interface ErRelationEdge {
 export type DiagramNode = ErEntityNode
 export type DiagramEdge = ErRelationEdge
 
-export interface DiagramDocument {
-  version: typeof CURRENT_DOCUMENT_VERSION
+/** v1 历史结构（迁移源；当前文档为 v2，见 semantics.ts） */
+export interface DiagramDocumentLegacy {
+  version: 1
   type: DiagramType
   nodes: DiagramNode[]
   edges: DiagramEdge[]
@@ -131,3 +132,8 @@ export class DocumentValidationError extends Error {
     this.name = 'DocumentValidationError'
   }
 }
+
+import type { DiagramDocumentV2 } from './semantics'
+
+/** 当前文档类型（v2）；v1 历史结构见 DiagramDocumentLegacy */
+export type DiagramDocument = DiagramDocumentV2

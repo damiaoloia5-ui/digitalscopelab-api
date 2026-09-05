@@ -44,6 +44,50 @@ async function createProject(cookie: string, name: string): Promise<string> {
   return response.body.data.id as string
 }
 
+/** 把 v2 样例转回 v1 历史结构（云端迁移兼容测试用） */
+function toLegacyV1(document: {
+  semantic: {
+    entities: Array<{
+      id: string
+      name: string
+      comment?: string
+      fields: Array<Record<string, unknown>>
+    }>
+    relations: Array<{
+      id: string
+      sourceEntityId: string
+      sourceFieldIds: string[]
+      targetEntityId: string
+      targetFieldIds: string[]
+    }>
+  }
+}): Record<string, unknown> {
+  return {
+    version: 1,
+    type: 'ER',
+    nodes: document.semantic.entities.map((entity) => ({
+      id: entity.id,
+      kind: 'er-entity',
+      position: { x: 0, y: 0 },
+      data: { name: entity.name, fields: entity.fields },
+    })),
+    edges: document.semantic.relations.map((relation) => ({
+      id: relation.id,
+      kind: 'er-relation',
+      source: { nodeId: relation.sourceEntityId, fieldIds: relation.sourceFieldIds },
+      target: { nodeId: relation.targetEntityId, fieldIds: relation.targetFieldIds },
+    })),
+    viewport: { x: 0, y: 0, zoom: 1 },
+    settings: { direction: 'LR', snapToGrid: true },
+    metadata: {
+      name: 'v1',
+      createdAt: '2026-09-05T00:00:00.000Z',
+      updatedAt: '2026-09-05T00:00:00.000Z',
+      source: 'cloud',
+    },
+  }
+}
+
 function sampleDocument(): Record<string, unknown> {
   return JSON.parse(
     serializeDocument(erModelToDocument(parseSqlToErModel(SAMPLE_SQL).model, { name: '用户订单' })),
@@ -128,13 +172,14 @@ describe('图表 CRUD 与文档校验', () => {
       .send({ title: '选课 ER 图', document: sampleDocument() })
     expect(created.status).toBe(201)
     expect(created.body.data.title).toBe('选课 ER 图')
-    expect(created.body.data.version).toBe(1)
+    expect(created.body.data.version).toBe(2)
     const diagramId = created.body.data.id as string
 
     const loaded = await request(app).get(`/api/v1/diagrams/${diagramId}`).set('Cookie', cookie)
     expect(loaded.status).toBe(200)
-    expect(loaded.body.data.document.nodes).toHaveLength(2)
-    expect(loaded.body.data.document.edges).toHaveLength(1)
+    expect(loaded.body.data.document.version).toBe(2)
+    expect(loaded.body.data.document.semantic.entities).toHaveLength(2)
+    expect(loaded.body.data.document.semantic.relations).toHaveLength(1)
 
     // 更新标题与文档（改名 + 增加一个表）
     const updated = await request(app)
@@ -168,26 +213,49 @@ describe('图表 CRUD 与文档校验', () => {
       .set('Cookie', cookie)
       .send({ title: 'x', document: { hello: 'world' } })
     expect(bad.status).toBe(400)
+
     expect(bad.body.error.code).toBe('VALIDATION_ERROR')
 
+    // 关系引用不存在的实体 → 400
+    const document = sampleDocument() as Parameters<typeof toLegacyV1>[0]
     const badEdge = await request(app)
       .post(`/api/v1/projects/${projectId}/diagrams`)
       .set('Cookie', cookie)
       .send({
         title: 'x',
         document: {
-          ...sampleDocument(),
-          edges: [
-            {
-              id: 'relation-x',
-              kind: 'er-relation',
-              source: { nodeId: 'missing', fieldIds: ['f'] },
-              target: { nodeId: 'missing2', fieldIds: ['f'] },
-            },
-          ],
+          ...document,
+          semantic: {
+            ...document.semantic,
+            relations: [
+              ...document.semantic.relations,
+              {
+                id: 'relation-x',
+                sourceEntityId: 'entity-missing',
+                sourceFieldIds: ['entity-orders--f-user_id'],
+                targetEntityId: 'entity-users',
+                targetFieldIds: ['entity-users--f-id'],
+                cardinality: '1:N',
+                sourceParticipation: 'partial',
+                targetParticipation: 'partial',
+                inferred: true,
+                attributeFieldIds: [],
+              },
+            ],
+          },
         },
       })
     expect(badEdge.status).toBe(400)
+
+    // v1 历史结构经迁移合法（云端兼容）
+    const legacy = toLegacyV1(sampleDocument() as Parameters<typeof toLegacyV1>[0])
+    const legacySaved = await request(app)
+      .post(`/api/v1/projects/${projectId}/diagrams`)
+      .set('Cookie', cookie)
+      .send({ title: '历史 v1', document: legacy })
+    expect(legacySaved.status).toBe(201)
+    expect(legacySaved.body.data.version).toBe(2)
+    expect(legacySaved.body.data.document.semantic.entities).toHaveLength(2)
   })
 
   it('他人图表 404', async () => {

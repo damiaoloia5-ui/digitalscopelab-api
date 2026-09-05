@@ -1,60 +1,60 @@
+import { migrateV1ToV2, parseDocumentV2 } from './schema-v2'
+import type { DiagramDocumentV2 } from './semantics'
 import { CURRENT_DOCUMENT_VERSION } from './types'
-import type { DiagramDocument } from './types'
+import type { DiagramDocumentLegacy } from './types'
 
 /**
- * 文档版本迁移注册表（ADR-002）。
+ * 文档版本迁移注册表（R5 真实实现，ADR-010）。
  *
- * 规则：
- * - 每个 history 版本对应一个迁移函数，把该版本的结构升级到下一版本；
- * - 新版本发布时在此追加迁移并更新 CURRENT_DOCUMENT_VERSION；
- * - 校验层（schema）只认最新版本，因此反序列化必须先经过 migrate。
+ * 语义：migrations[N] 把版本 N 的文档升级为版本 N+1。
+ * 当前：1 → 2（平铺 nodes/edges → semantic + 双 notation 视图）。
  */
 
 type MigrationFunction = (raw: Record<string, unknown>) => Record<string, unknown>
 
 const migrations: Record<number, MigrationFunction> = {
-  // version 1 → 2 的迁移示例（未来）：
-  // 2: (raw) => ({ ...raw, version: 2, someNewField: computeFrom(raw) }),
+  1: (raw) =>
+    migrateV1ToV2(raw as unknown as DiagramDocumentLegacy) as unknown as Record<string, unknown>,
 }
 
-export const SUPPORTED_INPUT_VERSIONS = new Set<number>([CURRENT_DOCUMENT_VERSION])
+export const SUPPORTED_INPUT_VERSIONS = new Set<number>([1, CURRENT_DOCUMENT_VERSION])
 
-/** 将任意历史版本的原始终构迁移到当前版本（v1 为恒等） */
+/** 把任意受支持版本迁移到当前版本（v2 恒等）；非法版本抛可读错误 */
 export function migrateRawDocument(raw: unknown): unknown {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return raw
+    throw new Error('文档不是对象结构')
   }
 
   const record = raw as Record<string, unknown>
-  let version = typeof record.version === 'number' ? record.version : Number.NaN
-  let current: Record<string, unknown> = record
-
+  const version = typeof record.version === 'number' ? record.version : Number.NaN
   if (Number.isNaN(version)) {
     throw new Error('文档缺少有效的 version 字段，无法迁移')
   }
-
-  while (version < CURRENT_DOCUMENT_VERSION) {
-    const migrate = migrations[version]
-    if (migrate === undefined) {
+  if (!SUPPORTED_INPUT_VERSIONS.has(version)) {
+    if (version > CURRENT_DOCUMENT_VERSION) {
       throw new Error(
-        `缺少从版本 ${version} 的迁移路径，当前支持的最高输入版本为 ${CURRENT_DOCUMENT_VERSION}`,
+        `文档版本 ${version} 高于当前程序支持的 ${CURRENT_DOCUMENT_VERSION}，请升级 DigitalScope Diagram`,
       )
     }
-    current = migrate(current)
-    version = typeof current.version === 'number' ? current.version : version + 1
-  }
-
-  if (version > CURRENT_DOCUMENT_VERSION) {
     throw new Error(
-      `文档版本 ${version} 高于当前程序支持的 ${CURRENT_DOCUMENT_VERSION}，请升级 DigitalScope Diagram`,
+      `不支持从版本 ${version} 迁移，受支持输入：${[...SUPPORTED_INPUT_VERSIONS].join(' / ')}`,
     )
   }
 
+  let current: Record<string, unknown> = record
+  let step = version
+  while (step < CURRENT_DOCUMENT_VERSION) {
+    const migrate = migrations[step]
+    if (migrate === undefined) {
+      throw new Error(`缺少从版本 ${step} 的迁移路径`)
+    }
+    current = migrate(current)
+    step = typeof current.version === 'number' ? current.version : step + 1
+  }
   return current
 }
 
-/** 迁移 + 结构包装（供云端/草稿读取入口便捷使用，具体校验仍由 parseDocument 负责） */
-export function migrateDocument(raw: unknown): DiagramDocument {
-  // 结构合法性由 schema.parseDocument 保证，这里只保证版本归一
-  return raw as DiagramDocument
+/** 便捷入口：任意受支持版本 → 当前 v2 文档（迁移 + v2 校验） */
+export function migrateDocument(raw: unknown): DiagramDocumentV2 {
+  return parseDocumentV2(migrateRawDocument(raw))
 }

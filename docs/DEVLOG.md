@@ -203,3 +203,9 @@
 - **主要完成**：普通 KEY/INDEX 不再误判 UNIQUE（仅 UNIQUE/UNIQUE KEY 与列级 PK 具唯一语义——回归修复）；ALTER TABLE ADD 子集支持（ADD PRIMARY KEY / ADD [CONSTRAINT] UNIQUE KEY / ADD [CONSTRAINT ...] FOREIGN KEY ... REFERENCES / ADD 普通索引 / ADD [COLUMN] 列定义；无对应 CREATE TABLE 报错；DROP 等不支持子句明确 issue 不静默）；外键完整性校验（source 列存在 / 复合 FK 列数匹配 / 目标列存在 / 目标非候选键降级为告警保留）；关系语义保守推断（cardinality：FK 列集合唯一→1:1 否则 1:N；participation：FK 全 NOT NULL→total 否则 partial，父端恒 partial；inferred 标记区分推断与人工编辑）；重复 CREATE TABLE 告警（后者生效）；唯一性判断含列级 PK/UNIQUE 标志；移除 keepDanglingRelations（悬空关系始终丢弃 + issue）。
 - **测试结果**：14 项加固测试 + 全部旧测试更新；verify 全绿（232 测试 / 4 构建）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · R5 — DiagramDocument v2
+
+- **主要完成**（ADR-010）：v2 语义模型（ErSemanticModel：实体/字段/关系 + Chen 语义挂载 + junction 策略）；双 notation 视图状态（relational/chen 各自 positions/viewport，切换互不覆盖，setNotationCommand）；v1→v2 真实迁移注册表（migrateV1ToV2：实体/关系语义无损、id 保持、v1 坐标入 relational 视图、Chen 待自动布局；deserializeDocument 全链升级 + 服务端写入 normalize）；v2 命令体系（17 个工厂：移动/布局/视口/notation/实体（弱实体）/字段（级联快照删除+最后字段保护）/关系语义（cardinality/participation/name + inferred 标记）/文档名；CommandStack.size getter 修复；删除 v1 缺陷命令模块）；projectRelational 投影（semantic → v1 形状，渲染器/路由/导出零改动复用）；前端全面迁移 v2（store/ErCanvas/PropertyPanel/layout/export，导出补 parallel laneIndex）；忽略草稿真正清除 IndexedDB；导出 JSON 写回当前 notation 视口。
+- **测试**：18 项 v2 命令测试 + 11 项迁移/校验测试 + 项目服务端 v1→v2 兼容测试；全量 verify 通过（251 测试 / 4 构建）。
+- **Commit**：见 git log。
