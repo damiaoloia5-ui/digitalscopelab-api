@@ -2,6 +2,17 @@
 
 遵循语义化版本。版本号唯一来源为根目录 `package.json`。
 
+## 0.10.0 — 2026-09-05（rc.1，Pre-Staging Hardening + Chen ER）
+
+第二轮加固与新能力：
+
+- **Pre-Staging Hardening**：统一生产配置层（API Base/Site URL/Analytics 端点 + 跨源传输）；Provider 选择器与生产守卫（mock/缺凭据启动失败，disabled 显式降级）；验证码先发送后落库、BIND/PASSWORD 需登录、渠道判别 Schema；微信票据一次性消费；会话写放大治理；SQLite WAL/busy_timeout/foreign_keys；数据保留与维护脚本（dry-run/分批）；普通索引不再误标 UNIQUE；ALTER TABLE ADD 支持；复合 FK 校验；关系语义保守推断（基数/参与/inferred）。
+- **DiagramDocument v2**：一份 ER 语义 + Relational/Chen 双表示法视图（坐标分离、无损迁移 v1→v2、命令栈修复）
+- **关系型图加固**：障碍感知路由、自环外侧成环、平行边错峰、基数端点标签（画布/导出同几何）、50/100/200 实体性能基线
+- **陈氏 ER 图**：实体/弱实体/关系/标识关系/属性族（key/multivalued/derived/composite）/关系属性/参与/基数/关联表折叠策略；专用布局与编辑
+- **隐私与 Admin**：analytics props 白名单 + SQL 聚合下推 + 登录用户关联；最后管理员保护；配置键白名单；no-store；维护模式即时失效
+- **发布链**：source/release 打包（密钥检查）、备份 .sqlite.gz、Nginx 真实域名、PM2 /opt 路径
+
 ## 0.9.0 — 2026-09-05（Production Release Candidate）
 
 首个功能完整的可上线版本：

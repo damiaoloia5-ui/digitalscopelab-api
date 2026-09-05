@@ -234,3 +234,15 @@
 - **主要完成**：`package:source`（296KB / 262 文件；排除 node_modules/dist/.env*/DB/备份/日志/缓存/.git/releases/.vscode.zip；密钥安全检查：env 文件、私钥命名、硬编码 Secret 模式（白名单已知开发占位值）命中即失败）；`package:release`（1.65MB：api-server dist+migrations+schema+data 占位+package.json、三 Web dist、运维脚本、PM2 配置、RUNBOOK、VERSION.json+RESTORE.md 迁移说明）；备份产物扩展名修正 `.sql.gz` → `.sqlite.gz`（二进制快照语义；脚本/RUNBOOK/演练全链更新并实测）；Nginx 配置切换真实域名与真实目录（/var/www/digitalscopelab.com、/var/www/diagram、/var/www/admin；api.digitalscopelab.com 独立 server；www→主域跳转；显式 server_name 不含 default_server/catch-all/通配符——不影响既有 panel._/tools._）；PM2 cwd → /opt/digitalscopelab/api-server；RUNBOOK app name 统一 digitalscopelab-api；env 加载策略文档统一（服务器固定 .env，消除 .env.staging 歧义）；源码仓无 .example 域名残留（frontend/build artifacts 已重验）。
 - **测试结果**：source/release 双打包实测（含敏感内容抽查 0 命中）；备份→恢复演练（.sqlite.gz）实测 ok；verify 全绿（278 测试 / 4 构建）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · R10 — 全量回归与 v0.10.0-rc.1
+
+- **版本**：0.10.0（CHANGELOG/README/APP_VERSION 全链一致）
+- **Clean Install**：`pnpm install --frozen-lockfile` + Prisma generate 通过
+- **Fresh Database Migration**：temp DB `prisma migrate deploy` 全部迁移成功（未触碰真实开发数据库）
+- **Production-like Build**：三前端 VITE_API_BASE_URL/SITE_URL 注入生产域名构建通过；产物检查 0 命中（无 .example 域名 / localhost API / 开发端口 / Mock 端点；管理端 devCode 为环境门控降级 UI，生产服务端永不返回）
+- **Provider Build Guard**：production 默认 disabled 可安全启动（环境校验测试覆盖）
+- **backup / restore rehearsal**：.sqlite.gz 演练 ok（integrity + 核心表）
+- **浏览器验收**：R5-R7 期间已实测核心流程（生成/布局/编辑/撤销/导出/Chen 切换/草稿/云端/管理后台）
+- **verify**：278 测试 / 4 构建 / format / lint / typecheck 全绿
+- **Commit / Tag**：见 git log；tag v0.10.0-rc.1
