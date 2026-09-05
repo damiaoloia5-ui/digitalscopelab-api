@@ -386,3 +386,59 @@ DiagramDocument ──► 自动布局 / 导出
 | SECURITY.md          | 安全机制变化时                                                        |
 | DEVELOPMENT.md       | 开发流程变化时                                                        |
 | DEPLOYMENT.md        | 部署方案变化时                                                        |
+
+
+---
+
+# C 轮：Final Pre-Staging Correction + Complete Diagram Matrix + Deployment Artifact Hardening（v0.12.0-rc.1）
+
+前置：v0.11.0-rc.1（tag 44ebf47）。旧规则"真实展示页是图种唯一事实来源"废止——最新产品要求优先。
+
+## C0 Audit Reconciliation（已完成，逐项实测验证）
+
+| 审计项 | 实测结果 | 处置 |
+| --- | --- | --- |
+| BLOCKER1 生产 API Base URL | 确认：生产构建未注入 VITE_API_BASE_URL → apiBaseUrl='' 同源请求 | C1：.env.production + verify 脚本 |
+| BLOCKER2 Release 混入 DB | 确认：dev.db/test.db/-wal/-shm 在包内 | C1：排除 + 硬审计失败 |
+| BLOCKER3 workspace:* 不可部署 | 确认：api-server/package.json 含 workspace:* 且无 workspace 包 | C1：自包含 Release 清单（workspace 包已 tsup 内联 → 剥离 workspace 依赖）|
+| Prisma 生产链 | 确认风险：prisma CLI 在 devDeps | C1：Release 清单携带 prisma 依赖 + 实测 migrate deploy |
+| Multiplicity regex | 确认：`/^(\d+\.\.\d+|\d+|\*)$/` 不接受 `1..*`/`0..*` | C2 修复+单测 |
+| Delete→Undo 位置丢失 | 确认：commands-graph revert 写 {0,0} | C2 快照含位置+单测 |
+| Import Error UI | ALREADY FIXED：shell 已渲染 importError（GraphEditorShell.vue v-if 分支）| 记录验证依据 |
+| Graph Schema 太宽 | 确认：superRefine 仅校验 kind 白名单+name | C2 按 DiagramType×Kind data schema 校验 |
+| 路由非避障 | 确认：仅 H-V 直连 | C2 避障正交路由+几何测试 |
+| Export Bounds 仅节点 | 确认 | C2 纳入连线/自环/标签/特殊形状 |
+| Provider 状态伪装 | 确认：tencent/wechat 选择时 enabled=true 但实现为 null | C2 Capability State（disabled/mock/configured/unavailable）|
+| Maintenance 入 Release | 部分：backup/restore/health 在包内，maintenance 编译入口缺失 | C1 补齐 |
+| PM2/Nginx | PM2 名称/fork/1 实例正确；Nginx 主域名 server_name 出现 3 次（HTTP+www+canonical 预期，需验证非重复定义）| C1 复查 |
+
+## 阶段
+
+| Phase | 内容 | 依赖 | 状态 |
+| --- | --- | --- | --- |
+| C0 | 审计复核（上表） | — | ✅ |
+| C1 | 生产构建配置 + Release 工件修正（.env.production / verify:production-build / 打包硬审计 / 自包含 API 制品 / maintenance 入包 / Prisma 链 / Nginx/PM2/部署文档单一真相） | C0 | ⬜ |
+| C2 | 平台加固（Undo 位置 / 多重性 regex / 类型化 Schema Registry / 避障路由 / Export Bounds / Provider State / 统一埋点 diagram_opened·saved·exported） | C1 | ⬜ |
+| C3 | 时序图补完：专用语义模型（participants/messages/activations/fragments）+ alt/opt/loop + v0.11 graph 数据迁移 + DSL/编辑/导出 | C2 | ⬜ |
+| C4 | UML 用例图（Actor/UseCase/Boundary + association/include/extend/generalization + 边界自动包裹布局） | C2 | ⬜ |
+| C5 | UML 活动图（初始/动作/决策/合并/分叉/汇合/终止 + guard + 泳道） | C2 | ⬜ |
+| C6 | DFD（Yourdon/DeMarco 单标准，ADR 记录 + level 元数据 + 直连校验） | C2 | ⬜ |
+| C7 | 功能结构图（层级模型 parentId + 环预防 + 树布局 TB/LR） | C2 | ⬜ |
+| C8 | 架构图（15+ 预置组件类型 + 自定义组件 + Group/Layer 参与布局 + 协议标签） | C2 | ⬜ |
+| C9 | 统一 UX：落地页 10 图种分组 / 路由 / 项目徽章全覆盖 / Admin 类型筛选 / 示例模板 | C3-C8 | ⬜ |
+| C10 | 文档与 Feature Truth：README/CHANGELOG/DEPLOYMENT 单一真相/RUNBOOK/API/ARCHITECTURE/DATABASE 同步 | C9 | ⬜ |
+| C11 | 全量本地回归：clean install / fresh DB / production-like / 每图种 E2E / 视觉验收 / 规模夹具 / 安全回归 | C10 | ⬜ |
+| C12 | 最终 RC：版本 0.12.0 / 双工件 / Dry Deployment 演练 / tag v0.12.0-rc.1 | C11 | ⬜ |
+
+## 冻结范围（最终首发矩阵，9 类）
+
+ER（RELATIONAL/CHEN）· UML_CLASS · UML_USE_CASE · UML_SEQUENCE · UML_ACTIVITY · FLOWCHART · DFD · ARCHITECTURE · FUNCTIONAL_MODULE。
+禁止本轮新增：State/BPMN/MindMap/Component/Deployment/Network/OrgChart（Backlog）。
+
+## 不变量
+
+- 旧数据全兼容：v1 ER / v2 ER（无 kind）/ v0.11 graph（UML_SEQUENCE graph→sequence 迁移）全部可打开
+- 共享平台不复制：五类新图全部注册进 GraphEditorShell/Canvas/Inspector/Store/命令/草稿/云端/导出
+- Sequence 专用语义模型（不塞进自由 Graph）；公共 Save/Draft/Export/Command/Project 复用
+- 服务端按 DiagramType 白名单验证文档；Prisma Diagram.type 仍为 String 不迁移
+- 每阶段门禁全过才进下一阶段
