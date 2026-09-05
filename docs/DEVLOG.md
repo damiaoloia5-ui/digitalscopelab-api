@@ -110,3 +110,13 @@
 - **浏览器实测**：导出四个按钮渲染与点击无脚本错误。
 - **遗留**：PDF 导出（Backlog）；PNG 中文字体取决于查看器字体（SVG 内嵌字体后续可选优化）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · Phase 9 — 云端项目与图表
+
+- **主要完成**：Prisma Project/Diagram 模型 + migration `cloud_projects`（软删除、document TEXT ≤2MB）；projects/diagrams 服务与路由（列表分页搜索、CRUD、所有权检查越权 404、文档边界经 diagram-core 校验）；前端：projects store、「我的项目」页（新建/重命名/删除/打开）、项目详情页（图表列表/删除/打开）、SaveToCloudDialog（选择/新建项目+标题）、工作台云端保存（未登录引导登录、已绑定直接更新、?diagram= 打开云端图）；api-server 引入 diagram-core 依赖（文档校验复用）。
+- **架构/数据库变化**：新增 Project/Diagram 表；types 扩展 ProjectSummary/DiagramDetail 等。
+- **测试结果**：7 项集成测试（CRUD、越权矩阵 404、非法文档 400、软删连带）；verify 全绿（176 测试 / 4 构建）。
+- **浏览器实测（端到端）**：未登录保存→登录框；微信登录→生成→保存到云端（新建项目+标题）→云端绑定显示；「我的项目」列表→详情→云端图表打开（4 实体/3 关系）→更新保存 ✓；DB 直查确认数据归属正确。
+- **浏览器实测发现并修复**：ProjectsPage 登录态竞态（fetchMe 未完成时不加载列表——改为 watch isLoggedIn immediate）。
+- **遗留**：SaveToCloudDialog 保存成功后偶发不自动关闭（HMR 环境下过渡态，X 可关；正式构建复测）；多图表项目内切换（当前单图绑定够用）。
+- **Commit**：见 git log。

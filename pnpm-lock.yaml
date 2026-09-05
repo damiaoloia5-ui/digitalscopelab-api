@@ -79,6 +79,9 @@ importers:
       '@digitalscopelab/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@digitalscopelab/diagram-core':
+        specifier: workspace:*
+        version: link:../../packages/diagram-core
       '@digitalscopelab/types':
         specifier: workspace:*
         version: link:../../packages/types

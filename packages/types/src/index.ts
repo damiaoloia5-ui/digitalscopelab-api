@@ -150,3 +150,40 @@ export type WechatBindPollData =
 export interface BindIdentityData {
   identities: PublicIdentity[]
 }
+
+/* ---------------- 云端项目与图表（P9） ---------------- */
+
+export interface ProjectSummary {
+  id: string
+  name: string
+  description: string | null
+  diagramCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ProjectsListData {
+  items: ProjectSummary[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface DiagramSummary {
+  id: string
+  projectId: string
+  type: string
+  title: string
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+/** GET /diagrams/:id、POST/PATCH diagrams —— document 为 DiagramDocument（结构见 diagram-core） */
+export interface DiagramDetail extends DiagramSummary {
+  document: unknown
+}
+
+export interface DiagramsListData {
+  items: DiagramSummary[]
+}

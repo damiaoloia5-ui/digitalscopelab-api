@@ -65,6 +65,30 @@
 3. 更新本文件与受影响代码，补测试
 4. Staging/Production 部署时执行 `pnpm db:migrate`（`prisma migrate deploy`）
 
+### Project — 云端项目（P9）
+
+| 字段        | 类型      | 说明                                    |
+| ----------- | --------- | --------------------------------------- |
+| userId      | String    | 所属账户（所有权检查，越权按 404 处理） |
+| name        | String    | 项目名（≤60 字符）                      |
+| description | String?   |                                         |
+| deletedAt   | DateTime? | 软删除（连带软删图表）                  |
+
+索引 `(userId, updatedAt)`。
+
+### Diagram — 云端图表
+
+| 字段      | 类型      | 说明                                                         |
+| --------- | --------- | ------------------------------------------------------------ |
+| projectId | String    | 所属项目                                                     |
+| type      | String    | 图类型（当前 `ER`）                                          |
+| title     | String    |                                                              |
+| document  | String    | DiagramDocument JSON（TEXT，≤2MB，边界经 diagram-core 校验） |
+| version   | Int       | 冗余自 document.version                                      |
+| deletedAt | DateTime? | 软删除                                                       |
+
+索引 `(projectId, updatedAt)`。
+
 ## 未来模型（已规划，未实现）
 
 - P9：Project（userId, name, deletedAt 软删）、Diagram（projectId, type, title, document TEXT, version）

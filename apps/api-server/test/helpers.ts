@@ -14,6 +14,8 @@ export function extractSessionCookie(headers: Record<string, unknown>): string {
 }
 
 export async function resetDatabase(): Promise<void> {
+  await prisma.diagram.deleteMany()
+  await prisma.project.deleteMany()
   await prisma.session.deleteMany()
   await prisma.verificationCode.deleteMany()
   await prisma.authIdentity.deleteMany()

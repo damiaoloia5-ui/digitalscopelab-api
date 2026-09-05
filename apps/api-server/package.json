@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@digitalscopelab/config": "workspace:*",
+    "@digitalscopelab/diagram-core": "workspace:*",
     "@digitalscopelab/types": "workspace:*",
     "@digitalscopelab/utils": "workspace:*",
     "@node-rs/argon2": "^2.2.0",

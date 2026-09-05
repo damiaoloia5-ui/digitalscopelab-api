@@ -27,6 +27,7 @@ model User {
   updatedAt   DateTime       @updatedAt
   identities  AuthIdentity[]
   sessions    Session[]
+  projects    Project[]
 }
 
 /// 登录身份：手机号 / 微信 / 邮箱，N:1 挂在 User 下，(provider, identifier) 唯一。
@@ -78,4 +79,39 @@ model VerificationCode {
 
   @@index([channel, target, purpose, createdAt])
   @@index([requestIp, createdAt])
+}
+
+/// 云端项目：账户下的图表容器（ADR：Project ↓ Diagram，type 区分图类型）
+model Project {
+  id          String    @id @default(cuid())
+  userId      String
+  name        String
+  description String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  /// 软删除标记
+  deletedAt   DateTime?
+  user        User      @relation(fields: [userId], references: [id])
+  diagrams    Diagram[]
+
+  @@index([userId, updatedAt])
+}
+
+/// 云端图表：DiagramDocument JSON（TEXT，边界经 diagram-core 校验）
+model Diagram {
+  id        String    @id @default(cuid())
+  projectId String
+  /// 图类型（当前仅 ER）
+  type      String    @default("ER")
+  title     String
+  /// DiagramDocument 序列化 JSON
+  document  String
+  /// 冗余自 document.version，便于未来按版本统计
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+  project   Project   @relation(fields: [projectId], references: [id])
+
+  @@index([projectId, updatedAt])
 }

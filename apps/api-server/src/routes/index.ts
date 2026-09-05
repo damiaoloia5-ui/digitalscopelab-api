@@ -5,6 +5,7 @@ import { APP_VERSION } from '@digitalscopelab/config'
 import { getEnv } from '../config/env'
 import { sendSuccess } from '../lib/response'
 import { authRouter } from '../modules/auth/auth.routes'
+import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
 
@@ -51,6 +52,15 @@ apiV1Router.get('/', (_req, res) => {
       },
       { method: 'DELETE', path: '/api/v1/auth/identities/:id', summary: '解绑身份（需登录）' },
       { method: 'PATCH', path: '/api/v1/auth/profile', summary: '更新资料（需登录）' },
+      { method: 'GET', path: '/api/v1/projects', summary: '我的项目列表（分页/搜索）' },
+      { method: 'POST', path: '/api/v1/projects', summary: '创建项目（需登录）' },
+      { method: 'PATCH', path: '/api/v1/projects/:id', summary: '重命名项目' },
+      { method: 'DELETE', path: '/api/v1/projects/:id', summary: '删除项目（软删，连带图表）' },
+      { method: 'GET', path: '/api/v1/projects/:id/diagrams', summary: '项目内图表列表' },
+      { method: 'POST', path: '/api/v1/projects/:id/diagrams', summary: '保存图表到项目' },
+      { method: 'GET', path: '/api/v1/diagrams/:id', summary: '读取图表（含文档）' },
+      { method: 'PATCH', path: '/api/v1/diagrams/:id', summary: '更新图表（标题/文档）' },
+      { method: 'DELETE', path: '/api/v1/diagrams/:id', summary: '删除图表（软删）' },
     ],
   })
 })
@@ -58,3 +68,5 @@ apiV1Router.get('/', (_req, res) => {
 apiV1Router.use('/health', healthRouter)
 apiV1Router.use('/system', systemRouter)
 apiV1Router.use('/auth', authRouter)
+apiV1Router.use('/projects', projectsRouter)
+apiV1Router.use('/diagrams', diagramsRouter)
