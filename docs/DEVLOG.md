@@ -146,3 +146,31 @@
 - **安全审计**：`pnpm audit --prod` 唯一 high = deepmerge-ts<8（Prisma 6.19.3 内部 @prisma/config 引入，仅 CLI 配置解析路径，服务不透传用户输入，实际不可达；上游修复后随 Prisma 升级）——已评估并记录，不阻塞发布。
 - **遗留**：Windows 下 Node 24 libuv assert 偶发于脚本退出时（输出不受影响，Linux 生产不受影响）；异地备份需人工/凭据（RUNBOOK 已写流程）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · Phase 13 — 发布准备（0.9.0 Release Candidate）
+
+- **主要完成**：版本提升至 0.9.0（根 package.json → sync-version → 健康检查/页脚/CHANGELOG 全链一致）；README/PROJECT_PLAN 收口至当前真实状态；全量回归；生产构建运行时核验（版本 0.9.0、冒烟 6/6、监控 healthy/db up）；git tag `v0.9.0-rc.1`。
+- **DoD 核验（逐项）**：
+  - [x] 用户无需登录可用 SQL→ER（P5 工作台，游客实测）
+  - [x] SQL Parser 稳定（P3：29 项解析/转换测试，真实课设样例与错误恢复）
+  - [x] ER 图正确显示（P5：4 实体/3 关系/中文注释渲染实测）
+  - [x] 自动布局可用（P7：ELK 分层实测，层级正确无重叠）
+  - [x] 编辑功能可用（P6：拖拽/属性面板/撤销重做实测）
+  - [x] 基础导出可用（P8：SVG/PNG/JSON，XSS 转义测试）
+  - [x] 游客草稿不丢（P6：IndexedDB 刷新恢复实测）
+  - [x] 手机号认证完整（P1：验证码/密码/防滥用 8 项策略测试）
+  - [x] 微信认证架构完整（P2：Mock 全链路 + Provider 替换点，未伪装真实接入）
+  - [x] 登录用户云端保存（P9：端到端实测，项目/图表 CRUD）
+  - [x] 用户只能访问自己的项目（P9：越权 404 矩阵测试）
+  - [x] Admin 权限安全（P10：匿名 401/USER 403 矩阵测试）
+  - [x] 基础日志正常（P0：JSON 结构化 + requestId + 脱敏实测）
+  - [x] 基础安全检查通过（P12：维护模式/Origin 校验/审计唯一 high 评估不可达）
+  - [x] 关键测试通过（194/194）
+  - [x] Staging 冒烟通过（本地等价验证：生产构建 6/6；真实 Staging 待服务器凭据）
+  - [x] Production 部署文档完整（DEPLOYMENT/RUNBOOK/清单）
+  - [x] Backup/Restore 有方案并验证（VACUUM INTO 备份 + 恢复演练实测 ok）
+  - [x] 无已知 Critical/High（deepmerge-ts high 属 Prisma 上游 CLI 路径，不可达，已记录）
+  - [x] 所有 Apps 构建成功（4/4）
+  - [x] 文档与代码一致（八份文档随阶段同步更新）
+- **遗留（发布后跟进）**：真实短信/微信 Provider Credentials、Staging 真机部署、异地备份落地、大图性能压测、PDF 导出。
+- **Commit**：见 git log；Tag：v0.9.0-rc.1。

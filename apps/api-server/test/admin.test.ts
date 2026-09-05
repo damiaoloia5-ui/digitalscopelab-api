@@ -1,6 +1,8 @@
 import request from 'supertest'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { APP_VERSION } from '@digitalscopelab/config'
+
 import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
 import { clearMockOutboxes } from '../src/modules/auth/auth.providers'
@@ -166,7 +168,7 @@ describe('站点配置与系统状态', () => {
     const system = await request(app).get('/api/v1/admin/system').set('Cookie', cookie)
     expect(system.body.data.database.status).toBe('up')
     expect(system.body.data.memory.rssMb).toBeGreaterThan(0)
-    expect(system.body.data.version).toBe('0.1.0')
+    expect(system.body.data.version).toBe(APP_VERSION)
   })
 })
 
