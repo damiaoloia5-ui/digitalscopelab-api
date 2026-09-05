@@ -87,12 +87,11 @@ describe('astToErModel', () => {
     expect(result3.issues[0]).toContain('missing')
   })
 
-  it('引用不存在的表：keepDanglingRelations 保留', () => {
+  it('引用不存在的表：始终丢弃并 issue（无悬空关系）', () => {
     const result4 = astToErModel(
       parseSql(`CREATE TABLE a (id INT, oid INT, FOREIGN KEY (oid) REFERENCES missing (id))`),
-      { keepDanglingRelations: true },
     )
-    expect(result4.model.relations).toHaveLength(1)
+    expect(result4.model.relations).toHaveLength(0)
     expect(result4.issues).toHaveLength(1)
   })
 

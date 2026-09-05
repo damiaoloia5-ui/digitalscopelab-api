@@ -56,6 +56,7 @@ export class SqlParser {
   private pos = 0
   private readonly issues: ParseIssue[] = []
   private readonly statements: CreateTableStatementAst[] = []
+  private readonly statementsByName = new Map<string, CreateTableStatementAst>()
 
   constructor(source: string) {
     this.tokens = tokenize(source)
@@ -93,10 +94,18 @@ export class SqlParser {
     // 语句前注释无法附着（tokenizer 丢弃），忽略
     if (this.peek().type === 'eof') return
 
+    if (this.peek().upper === 'ALTER') {
+      this.parseAlterTable()
+      return
+    }
+
     if (this.peek().upper !== 'CREATE') {
       const startToken = this.peek()
       const keyword = startToken.upper || startToken.value || '未知语句'
-      throw new ParseError(startToken, `已跳过不支持的语句（${keyword}…），仅支持 CREATE TABLE`)
+      throw new ParseError(
+        startToken,
+        `已跳过不支持的语句（${keyword}…），仅支持 CREATE TABLE / ALTER TABLE ADD`,
+      )
     }
 
     const startToken = this.next() // CREATE
@@ -149,7 +158,7 @@ export class SqlParser {
 
     const comment = this.parseTableOptions()
 
-    this.statements.push({
+    const statement: CreateTableStatementAst = {
       table: qualifiedName.split('.').pop() ?? qualifiedName,
       qualifiedName,
       comment,
@@ -161,7 +170,128 @@ export class SqlParser {
         endLine: this.prev().line,
         endColumn: this.prev().column,
       },
-    })
+    }
+
+    // 重复 CREATE TABLE：按 MySQL 语义后者生效，但明确告警用户
+    if (this.statementsByName.has(statement.table)) {
+      this.issues.push({
+        message: `表 ${statement.table} 被重复定义（以最后一次为准）`,
+        line: startToken.line,
+        column: startToken.column,
+      })
+      const previousIndex = this.statements.findIndex((item) => item.table === statement.table)
+      if (previousIndex >= 0) this.statements.splice(previousIndex, 1)
+    }
+
+    this.statements.push(statement)
+    this.statementsByName.set(statement.table, statement)
+  }
+
+  /**
+   * ALTER TABLE ... ADD（product-driven 子集）：
+   * ADD PRIMARY KEY / ADD UNIQUE [KEY] / ADD [CONSTRAINT x] FOREIGN KEY ... REFERENCES ...
+   * 其他 ALTER 形式记 issue 后跳过。
+   */
+  private parseAlterTable(): void {
+    const startToken = this.next() // ALTER
+    this.expectIdent('TABLE')
+    const tableName = this.readQualifiedName()
+    if (tableName === null) throw new ParseError(this.peek(), 'ALTER TABLE 后缺少表名')
+    const table = tableName.split('.').pop() ?? tableName
+    const statement = this.statementsByName.get(table)
+    if (statement === undefined) {
+      throw new ParseError(startToken, `ALTER TABLE ${table}：找不到对应的 CREATE TABLE`)
+    }
+
+    if (this.peek().upper !== 'ADD') {
+      const unsupported = this.peek().upper
+      this.recoverToStatementEnd()
+      this.issues.push({
+        message: `ALTER TABLE ${table} 使用了暂不支持的子句（${unsupported}…），已跳过`,
+        line: startToken.line,
+        column: startToken.column,
+      })
+      return
+    }
+    this.next() // ADD
+
+    // ADD CONSTRAINT <name> ...
+    let explicitName: string | undefined
+    if (this.peek().upper === 'CONSTRAINT') {
+      this.next()
+      if (this.peek().type === 'ident' && !CONSTRAINT_STARTERS.has(this.peek().upper)) {
+        explicitName = this.next().value
+      }
+    }
+
+    if (this.peek().upper === 'PRIMARY') {
+      this.next()
+      if (this.peek().upper === 'KEY') this.next()
+      const columns = this.readColumnList()
+      this.skipIndexOptions()
+      // 列级 PK 标志同步
+      const pkSet = new Set(columns)
+      for (const column of statement.columns) {
+        if (pkSet.has(column.name)) {
+          column.primaryKey = true
+          column.nullable = false
+        }
+      }
+      statement.constraints.push({ kind: 'primaryKey', name: explicitName, columns })
+      return
+    }
+
+    if (this.peek().upper === 'UNIQUE') {
+      this.next()
+      if (this.peek().upper === 'KEY' || this.peek().upper === 'INDEX') this.next()
+      const name = this.maybeIndexName() ?? explicitName
+      const columns = this.readColumnList()
+      this.skipIndexOptions()
+      statement.constraints.push({ kind: 'unique', name, columns })
+      return
+    }
+
+    if (
+      this.peek().upper === 'FOREIGN' ||
+      this.peek().upper === 'KEY' ||
+      this.peek().upper === 'INDEX'
+    ) {
+      // ADD FOREIGN KEY / ADD KEY(普通索引跳过)
+      if (this.peek().upper === 'KEY' || this.peek().upper === 'INDEX') {
+        this.next()
+        this.maybeIndexName()
+        const columns = this.readColumnList()
+        this.skipIndexOptions()
+        statement.constraints.push({ kind: 'index', columns })
+        return
+      }
+      this.next() // FOREIGN
+      this.expectIdent('KEY')
+      const name =
+        this.peek().type === 'ident' && !CONSTRAINT_STARTERS.has(this.peek().upper)
+          ? this.next().value
+          : explicitName
+      const columns = this.readColumnList()
+      this.expectIdent('REFERENCES')
+      const reference = this.parseReference()
+      statement.constraints.push({
+        kind: 'foreignKey',
+        name,
+        columns,
+        reference,
+        span: {
+          startLine: startToken.line,
+          startColumn: startToken.column,
+          endLine: this.prev().line,
+          endColumn: this.prev().column,
+        },
+      })
+      return
+    }
+
+    // 其他 ADD 形式（如 ADD COLUMN）：按列定义处理（可选名称 COLUMN）
+    if (this.peek().upper === 'COLUMN') this.next()
+    statement.columns.push(this.parseColumnDefinition())
   }
 
   /* ---------------- 列定义 ---------------- */

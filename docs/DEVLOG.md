@@ -197,3 +197,9 @@
 - **主要完成**：retention 集中定义（VerificationCode 30d / 过期 Session 14d / AnalyticsEvent 90d / 软删 Project·Diagram 30d 物理清理 / AdminActionLog 365d）；`maintenance.ts`（--dry-run 计划 → 分批执行（500/批，出错即停，无大事务）；软删先 Diagram 后 Project 级联）；SQLite PRAGMA 启动应用（WAL + busy_timeout=5000 + foreign_keys=ON，幂等，logger 记录；durability 说明：WAL+synchronous 默认 NORMAL 级别下崩溃可能丢最近事务但不损坏库——对 1GB 单机可接受，已写入 DATABASE.md）；BODY_LIMIT 默认 3mb 对齐文档 2MiB（且按 UTF-8 字节 Buffer.byteLength 校验，修复 413 倒挂）；根脚本 `maintenance:cleanup[:run]`。
 - **测试结果**：4 项新测试（计划/分批清理/保留期保护/PRAGMA 生效）；真实 dry-run 输出正确；verify 全绿（218 测试 / 4 构建）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · R4 — SQL Parser 与 ER 语义加固
+
+- **主要完成**：普通 KEY/INDEX 不再误判 UNIQUE（仅 UNIQUE/UNIQUE KEY 与列级 PK 具唯一语义——回归修复）；ALTER TABLE ADD 子集支持（ADD PRIMARY KEY / ADD [CONSTRAINT] UNIQUE KEY / ADD [CONSTRAINT ...] FOREIGN KEY ... REFERENCES / ADD 普通索引 / ADD [COLUMN] 列定义；无对应 CREATE TABLE 报错；DROP 等不支持子句明确 issue 不静默）；外键完整性校验（source 列存在 / 复合 FK 列数匹配 / 目标列存在 / 目标非候选键降级为告警保留）；关系语义保守推断（cardinality：FK 列集合唯一→1:1 否则 1:N；participation：FK 全 NOT NULL→total 否则 partial，父端恒 partial；inferred 标记区分推断与人工编辑）；重复 CREATE TABLE 告警（后者生效）；唯一性判断含列级 PK/UNIQUE 标志；移除 keepDanglingRelations（悬空关系始终丢弃 + issue）。
+- **测试结果**：14 项加固测试 + 全部旧测试更新；verify 全绿（232 测试 / 4 构建）。
+- **Commit**：见 git log。

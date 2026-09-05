@@ -154,7 +154,16 @@ describe('CommandStack', () => {
         },
       ],
       relations: [
-        { sourceEntity: 'b', sourceFields: ['aid'], targetEntity: 'a', targetFields: ['id'] },
+        {
+          sourceEntity: 'b',
+          sourceFields: ['aid'],
+          targetEntity: 'a',
+          targetFields: ['id'],
+          cardinality: '1:N',
+          sourceParticipation: 'partial',
+          targetParticipation: 'partial',
+          inferred: true,
+        },
       ],
     })
     const stack = createCommandStack()
@@ -296,7 +305,16 @@ describe('createRemoveFieldCascadeCommand', () => {
           },
         ],
         relations: [
-          { sourceEntity: 'b', sourceFields: ['aid'], targetEntity: 'a', targetFields: ['id'] },
+          {
+            sourceEntity: 'b',
+            sourceFields: ['aid'],
+            targetEntity: 'a',
+            targetFields: ['id'],
+            cardinality: '1:N',
+            sourceParticipation: 'partial',
+            targetParticipation: 'partial',
+            inferred: true,
+          },
         ],
       }),
     )

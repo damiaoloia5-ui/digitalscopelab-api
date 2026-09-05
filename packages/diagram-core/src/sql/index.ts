@@ -10,12 +10,12 @@ import { parseSql } from './parser'
 export { parseSql } from './parser'
 export { astToErModel, formatType } from './er-model'
 export type {
+  ErCardinality,
   ErEntity,
   ErField,
   ErModel,
   ErRelation,
   ErModelResult,
-  ToErModelOptions,
 } from './er-model'
 export type {
   ColumnDefinitionAst,
