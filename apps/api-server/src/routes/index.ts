@@ -5,6 +5,7 @@ import { APP_VERSION } from '@digitalscopelab/config'
 import { getEnv } from '../config/env'
 import { sendSuccess } from '../lib/response'
 import { authRouter } from '../modules/auth/auth.routes'
+import { adminRouter } from '../modules/admin/admin.routes'
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
@@ -61,6 +62,13 @@ apiV1Router.get('/', (_req, res) => {
       { method: 'GET', path: '/api/v1/diagrams/:id', summary: '读取图表（含文档）' },
       { method: 'PATCH', path: '/api/v1/diagrams/:id', summary: '更新图表（标题/文档）' },
       { method: 'DELETE', path: '/api/v1/diagrams/:id', summary: '删除图表（软删）' },
+      { method: 'GET', path: '/api/v1/admin/overview', summary: '运营总览（需管理员）' },
+      { method: 'GET', path: '/api/v1/admin/users', summary: '用户列表（搜索/分页，脱敏）' },
+      { method: 'PATCH', path: '/api/v1/admin/users/:id/status', summary: '封禁/解封用户' },
+      { method: 'GET', path: '/api/v1/admin/projects', summary: '全部项目列表' },
+      { method: 'GET', path: '/api/v1/admin/logs', summary: '管理员操作审计' },
+      { method: 'GET', path: '/api/v1/admin/system', summary: '系统状态（内存/DB）' },
+      { method: 'GET/PUT', path: '/api/v1/admin/config', summary: '站点配置 KV' },
     ],
   })
 })
@@ -70,3 +78,4 @@ apiV1Router.use('/system', systemRouter)
 apiV1Router.use('/auth', authRouter)
 apiV1Router.use('/projects', projectsRouter)
 apiV1Router.use('/diagrams', diagramsRouter)
+apiV1Router.use('/admin', adminRouter)

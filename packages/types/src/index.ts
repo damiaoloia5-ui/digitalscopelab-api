@@ -187,3 +187,51 @@ export interface DiagramDetail extends DiagramSummary {
 export interface DiagramsListData {
   items: DiagramSummary[]
 }
+
+/* ---------------- 管理后台（P10） ---------------- */
+
+export interface AdminOverviewData {
+  users: { total: number; createdToday: number; banned: number }
+  projects: { total: number; createdToday: number }
+  diagrams: { total: number; createdToday: number }
+  sessions: { active: number }
+}
+
+export interface AdminUserItem {
+  id: string
+  displayName: string | null
+  role: string
+  status: string
+  createdAt: string
+  identities: Array<{ provider: string; identifier: string }>
+  projectCount: number
+}
+
+export interface AdminProjectItem {
+  id: string
+  name: string
+  ownerLabel: string
+  diagramCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminActionLogItem {
+  id: string
+  adminId: string
+  adminName: string | null
+  action: string
+  targetType: string
+  targetId: string | null
+  detail: string | null
+  createdAt: string
+}
+
+export interface AdminSystemData {
+  version: string
+  environment: string
+  nodeVersion: string
+  uptimeSeconds: number
+  memory: { rssMb: number; heapUsedMb: number }
+  database: { status: 'up' | 'down'; sizeBytes: number | null }
+}

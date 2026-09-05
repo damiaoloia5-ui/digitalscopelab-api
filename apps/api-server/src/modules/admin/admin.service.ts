@@ -1,0 +1,306 @@
+import { APP_VERSION } from '@digitalscopelab/config'
+import { maskEmail, maskPhone } from '@digitalscopelab/utils'
+
+import { getEnv } from '../../config/env'
+import { NotFoundError, ValidationError } from '../../lib/errors'
+import { prisma } from '../../lib/prisma'
+
+/**
+ * 管理后台领域服务（P10）：运营数据、用户管理、审计。
+ *
+ * 安全约束：
+ * - 路由层 requireAdmin 把关（本服务不再重复检查）；
+ * - 一切展示遵循脱敏原则（手机号/邮箱/openid 均脱敏）；
+ * - 管理员写操作全部记录 AdminActionLog。
+ */
+
+export interface AdminOverviewData {
+  users: { total: number; createdToday: number; banned: number }
+  projects: { total: number; createdToday: number }
+  diagrams: { total: number; createdToday: number }
+  sessions: { active: number }
+}
+
+export interface AdminUserItem {
+  id: string
+  displayName: string | null
+  role: string
+  status: string
+  createdAt: string
+  identities: Array<{ provider: string; identifier: string }>
+  projectCount: number
+}
+
+export interface AdminActionLogItem {
+  id: string
+  adminId: string
+  adminName: string | null
+  action: string
+  targetType: string
+  targetId: string | null
+  detail: string | null
+  createdAt: string
+}
+
+export interface AdminSystemData {
+  version: string
+  environment: string
+  nodeVersion: string
+  uptimeSeconds: number
+  memory: { rssMb: number; heapUsedMb: number }
+  database: { status: 'up' | 'down'; sizeBytes: number | null }
+}
+
+export async function getOverview(): Promise<AdminOverviewData> {
+  const startOfDay = new Date()
+  startOfDay.setHours(0, 0, 0, 0)
+
+  const [
+    usersTotal,
+    usersToday,
+    banned,
+    projectsTotal,
+    projectsToday,
+    diagramsTotal,
+    diagramsToday,
+    sessionsActive,
+  ] = await Promise.all([
+    prisma.user.count(),
+    prisma.user.count({ where: { createdAt: { gte: startOfDay } } }),
+    prisma.user.count({ where: { status: 'BANNED' } }),
+    prisma.project.count({ where: { deletedAt: null } }),
+    prisma.project.count({ where: { deletedAt: null, createdAt: { gte: startOfDay } } }),
+    prisma.diagram.count({ where: { deletedAt: null } }),
+    prisma.diagram.count({ where: { deletedAt: null, createdAt: { gte: startOfDay } } }),
+    prisma.session.count({ where: { expiresAt: { gt: new Date() } } }),
+  ])
+
+  return {
+    users: { total: usersTotal, createdToday: usersToday, banned },
+    projects: { total: projectsTotal, createdToday: projectsToday },
+    diagrams: { total: diagramsTotal, createdToday: diagramsToday },
+    sessions: { active: sessionsActive },
+  }
+}
+
+export async function listUsers(input: { page: number; pageSize: number; search?: string }) {
+  const where =
+    input.search !== undefined && input.search.length > 0
+      ? {
+          OR: [
+            { displayName: { contains: input.search } },
+            { identities: { some: { identifier: { contains: input.search } } } },
+          ],
+        }
+      : {}
+
+  const [records, total] = await Promise.all([
+    prisma.user.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (input.page - 1) * input.pageSize,
+      take: input.pageSize,
+      include: {
+        identities: true,
+        _count: { select: { projects: { where: { deletedAt: null } } } },
+      },
+    }),
+    prisma.user.count({ where }),
+  ])
+
+  return {
+    items: records.map(toAdminUserItem),
+    total,
+    page: input.page,
+    pageSize: input.pageSize,
+  }
+}
+
+export async function getUser(userId: string): Promise<AdminUserItem> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: {
+      identities: true,
+      _count: { select: { projects: { where: { deletedAt: null } } } },
+    },
+  })
+  if (user === null) throw new NotFoundError('用户不存在')
+  return toAdminUserItem(user)
+}
+
+export async function setUserStatus(
+  adminId: string,
+  userId: string,
+  status: 'ACTIVE' | 'BANNED',
+): Promise<AdminUserItem> {
+  const user = await prisma.user.findUnique({ where: { id: userId } })
+  if (user === null) throw new NotFoundError('用户不存在')
+  if (user.id === adminId) throw new ValidationError('不能封禁自己')
+
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: userId }, data: { status } }),
+    // 封禁即吊销全部会话
+    ...(status === 'BANNED' ? [prisma.session.deleteMany({ where: { userId } })] : []),
+    prisma.adminActionLog.create({
+      data: {
+        adminId,
+        action: status === 'BANNED' ? 'user.ban' : 'user.unban',
+        targetType: 'user',
+        targetId: userId,
+      },
+    }),
+  ])
+
+  return getUser(userId)
+}
+
+export async function listProjects(input: { page: number; pageSize: number }) {
+  const [records, total] = await Promise.all([
+    prisma.project.findMany({
+      where: { deletedAt: null },
+      orderBy: { updatedAt: 'desc' },
+      skip: (input.page - 1) * input.pageSize,
+      take: input.pageSize,
+      include: {
+        user: { include: { identities: true } },
+        _count: { select: { diagrams: { where: { deletedAt: null } } } },
+      },
+    }),
+    prisma.project.count({ where: { deletedAt: null } }),
+  ])
+
+  return {
+    items: records.map((project) => ({
+      id: project.id,
+      name: project.name,
+      ownerLabel: ownerLabel(project.user.identities),
+      diagramCount: project._count.diagrams,
+      createdAt: project.createdAt.toISOString(),
+      updatedAt: project.updatedAt.toISOString(),
+    })),
+    total,
+    page: input.page,
+    pageSize: input.pageSize,
+  }
+}
+
+export async function listActionLogs(limit: number): Promise<AdminActionLogItem[]> {
+  const records = await prisma.adminActionLog.findMany({
+    orderBy: { createdAt: 'desc' },
+    take: limit,
+  })
+  const adminIds = [...new Set(records.map((record) => record.adminId))]
+  const admins = await prisma.user.findMany({
+    where: { id: { in: adminIds } },
+    select: { id: true, displayName: true },
+  })
+  const adminNames = new Map(admins.map((admin) => [admin.id, admin.displayName]))
+
+  return records.map((record) => ({
+    id: record.id,
+    adminId: record.adminId,
+    adminName: adminNames.get(record.adminId) ?? null,
+    action: record.action,
+    targetType: record.targetType,
+    targetId: record.targetId,
+    detail: record.detail,
+    createdAt: record.createdAt.toISOString(),
+  }))
+}
+
+export async function getSystemStatus(): Promise<AdminSystemData> {
+  let databaseUp = true
+  let sizeBytes: number | null = null
+  try {
+    await prisma.$queryRaw`SELECT 1`
+    const page = await prisma.$queryRaw<
+      Array<{ page_size: number; page_count: number }>
+    >`SELECT page_size, page_count FROM pragma_page_size(), pragma_page_count()`
+    const first = page[0]
+    if (first !== undefined) sizeBytes = Number(first.page_size) * Number(first.page_count)
+  } catch {
+    databaseUp = false
+  }
+
+  const memory = process.memoryUsage()
+  return {
+    version: APP_VERSION,
+    environment: getEnv().nodeEnv,
+    nodeVersion: process.version,
+    uptimeSeconds: Math.floor(process.uptime()),
+    memory: {
+      rssMb: Math.round(memory.rss / 1024 / 1024),
+      heapUsedMb: Math.round(memory.heapUsed / 1024 / 1024),
+    },
+    database: { status: databaseUp ? 'up' : 'down', sizeBytes },
+  }
+}
+
+export async function getConfig(): Promise<Record<string, string>> {
+  const records = await prisma.siteConfig.findMany()
+  return Object.fromEntries(records.map((record) => [record.key, record.value]))
+}
+
+export async function setConfig(
+  adminId: string,
+  entries: Record<string, string>,
+): Promise<Record<string, string>> {
+  for (const [key, value] of Object.entries(entries)) {
+    if (!/^[a-z][a-zA-Z0-9.]{0,50}$/.test(key)) {
+      throw new ValidationError(`配置键不合法：${key}`)
+    }
+    await prisma.siteConfig.upsert({
+      where: { key },
+      update: { value },
+      create: { key, value },
+    })
+  }
+  await prisma.adminActionLog.create({
+    data: {
+      adminId,
+      action: 'config.update',
+      targetType: 'config',
+      detail: JSON.stringify(Object.keys(entries)),
+    },
+  })
+  return getConfig()
+}
+
+function toAdminUserItem(user: {
+  id: string
+  displayName: string | null
+  role: string
+  status: string
+  createdAt: Date
+  identities: Array<{ provider: string; identifier: string }>
+  _count?: { projects: number }
+}): AdminUserItem {
+  return {
+    id: user.id,
+    displayName: user.displayName,
+    role: user.role,
+    status: user.status,
+    createdAt: user.createdAt.toISOString(),
+    identities: user.identities.map((identity) => ({
+      provider: identity.provider,
+      identifier: maskIdentifier(identity.provider, identity.identifier),
+    })),
+    projectCount: user._count?.projects ?? 0,
+  }
+}
+
+function maskIdentifier(provider: string, identifier: string): string {
+  if (provider === 'PHONE') return maskPhone(identifier)
+  if (provider === 'EMAIL') return maskEmail(identifier)
+  return identifier.length > 8 ? `${identifier.slice(0, 4)}****${identifier.slice(-2)}` : '****'
+}
+
+function ownerLabel(identities: Array<{ provider: string; identifier: string }>): string {
+  const phone = identities.find((identity) => identity.provider === 'PHONE')
+  if (phone !== undefined) return maskPhone(phone.identifier)
+  const wechat = identities.find((identity) => identity.provider === 'WECHAT')
+  if (wechat !== undefined) return `微信 ${maskIdentifier('WECHAT', wechat.identifier)}`
+  const email = identities.find((identity) => identity.provider === 'EMAIL')
+  if (email !== undefined) return maskEmail(email.identifier)
+  return '未知'
+}

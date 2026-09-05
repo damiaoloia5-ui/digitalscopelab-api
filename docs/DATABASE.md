@@ -89,6 +89,14 @@
 
 索引 `(projectId, updatedAt)`。
 
+### AdminActionLog（P10）
+
+管理员操作审计：adminId、action（user.ban/user.unban/config.update）、targetType/targetId、detail TEXT、createdAt（索引）。
+
+### SiteConfig（P10）
+
+站点配置 KV：key 主键、value、updatedAt。维护模式拦截中间件在 P12 接入。
+
 ## 未来模型（已规划，未实现）
 
 - P9：Project（userId, name, deletedAt 软删）、Diagram（projectId, type, title, document TEXT, version）

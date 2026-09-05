@@ -45,12 +45,21 @@ importers:
 
   apps/admin-web:
     dependencies:
+      '@digitalscopelab/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
       '@digitalscopelab/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@digitalscopelab/types':
+        specifier: workspace:*
+        version: link:../../packages/types
       '@digitalscopelab/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      pinia:
+        specifier: ^2.3.1
+        version: 2.3.1(typescript@5.9.3)(vue@3.5.42(typescript@5.9.3))
       vue:
         specifier: ^3.5.13
         version: 3.5.42(typescript@5.9.3)

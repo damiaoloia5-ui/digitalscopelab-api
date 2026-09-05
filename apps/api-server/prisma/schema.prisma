@@ -115,3 +115,25 @@ model Diagram {
 
   @@index([projectId, updatedAt])
 }
+
+/// 管理员操作审计（P10）
+model AdminActionLog {
+  id         String   @id @default(cuid())
+  adminId    String
+  /// 动作：user.ban / user.unban / config.update ...
+  action     String
+  targetType String
+  targetId   String?
+  /// 补充信息 JSON 文本
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/// 站点配置 KV（P10；维护模式拦截逻辑在 P12 接入）
+model SiteConfig {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

@@ -120,3 +120,12 @@
 - **浏览器实测发现并修复**：ProjectsPage 登录态竞态（fetchMe 未完成时不加载列表——改为 watch isLoggedIn immediate）。
 - **遗留**：SaveToCloudDialog 保存成功后偶发不自动关闭（HMR 环境下过渡态，X 可关；正式构建复测）；多图表项目内切换（当前单图绑定够用）。
 - **Commit**：见 git log。
+
+## 2026-09-05 · Phase 10 — 管理后台
+
+- **主要完成**：AdminActionLog + SiteConfig 表（migration `admin_tables`）；admin 模块（overview 统计、用户列表搜索分页/详情/封禁解封【吊销会话+审计】、项目列表、操作审计、系统状态【内存/DB大小/uptime】、站点配置 KV【键格式校验】）；admin-web 全面接入真实 API——登录页（手机验证码 + devCode 提示 + 非 ADMIN 拒绝）、路由守卫（登录+角色双重检查）、概览（统计卡片+系统状态）、用户页（搜索/封禁）、项目页、审计日志页、站点配置页（维护模式开关+公告）、侧边栏导航与退出登录；`scripts/promote-admin.mts` 运维脚本。
+- **架构/数据库变化**：api-server 新增 admin 模块；admin-web 引入 pinia/api-client/types/ui。
+- **测试结果**：7 项集成测试（匿名 401 / 普通用户 403 矩阵 ×6 端点、overview 统计、列表脱敏+搜索、封禁【自封禁止/会话吊销/登录拒绝/审计】、配置校验+审计、系统状态）；verify 全绿（183 测试 / 4 构建）。
+- **浏览器实测**：旧管理员会话直入概览（真实统计：3 用户/1 项目/1 图表/DB 124KB/RSS 98MB）；用户页三行数据、完整手机号不出现在 DOM（139****1111）✓。
+- **遗留**：维护模式拦截中间件（P12）；登录历史（P11 analytics）。
+- **Commit**：见 git log。

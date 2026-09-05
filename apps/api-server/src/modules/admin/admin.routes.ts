@@ -1,0 +1,111 @@
+import { Router } from 'express'
+import { z } from 'zod'
+
+import { sendSuccess } from '../../lib/response'
+import { currentUser, requireAdmin } from '../../middleware/auth'
+import { validate } from '../../middleware/validate'
+import {
+  getConfig,
+  getOverview,
+  getSystemStatus,
+  getUser,
+  listActionLogs,
+  listProjects,
+  listUsers,
+  setConfig,
+  setUserStatus,
+} from './admin.service'
+
+/**
+ * /api/v1/admin —— 管理后台（P10）。全部端点 requireAdmin，普通用户 403。
+ */
+
+const pageQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(20),
+})
+const usersQuerySchema = pageQuerySchema.extend({
+  search: z.string().trim().max(60).optional(),
+})
+const statusSchema = z.object({ status: z.enum(['ACTIVE', 'BANNED']) })
+const configSchema = z.record(z.string(), z.string())
+
+export const adminRouter = Router()
+adminRouter.use(requireAdmin())
+
+adminRouter.get('/overview', async (_req, res, next) => {
+  try {
+    sendSuccess(res, await getOverview())
+  } catch (error) {
+    next(error)
+  }
+})
+
+adminRouter.get('/users', validate({ query: usersQuerySchema }), async (req, res, next) => {
+  try {
+    const query = req.validated?.query as { page: number; pageSize: number; search?: string }
+    sendSuccess(res, await listUsers(query))
+  } catch (error) {
+    next(error)
+  }
+})
+
+adminRouter.get('/users/:id', async (req, res, next) => {
+  try {
+    sendSuccess(res, await getUser(String(req.params.id)))
+  } catch (error) {
+    next(error)
+  }
+})
+
+adminRouter.patch('/users/:id/status', validate({ body: statusSchema }), async (req, res, next) => {
+  try {
+    const { status } = req.validated?.body as { status: 'ACTIVE' | 'BANNED' }
+    const user = await setUserStatus(currentUser(req).id, String(req.params.id), status)
+    sendSuccess(res, user)
+  } catch (error) {
+    next(error)
+  }
+})
+
+adminRouter.get('/projects', validate({ query: pageQuerySchema }), async (req, res, next) => {
+  try {
+    const query = req.validated?.query as { page: number; pageSize: number }
+    sendSuccess(res, await listProjects(query))
+  } catch (error) {
+    next(error)
+  }
+})
+
+adminRouter.get('/logs', async (_req, res, next) => {
+  try {
+    sendSuccess(res, { items: await listActionLogs(50) })
+  } catch (error) {
+    next(error)
+  }
+})
+
+adminRouter.get('/system', async (_req, res, next) => {
+  try {
+    sendSuccess(res, await getSystemStatus())
+  } catch (error) {
+    next(error)
+  }
+})
+
+adminRouter.get('/config', async (_req, res, next) => {
+  try {
+    sendSuccess(res, await getConfig())
+  } catch (error) {
+    next(error)
+  }
+})
+
+adminRouter.put('/config', validate({ body: configSchema }), async (req, res, next) => {
+  try {
+    const entries = req.validated?.body as Record<string, string>
+    sendSuccess(res, await setConfig(currentUser(req).id, entries))
+  } catch (error) {
+    next(error)
+  }
+})
