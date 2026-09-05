@@ -1,2 +1,6 @@
 export { parseJavaToClassDiagram } from './class-parser'
 export type { ParsedClassDiagram } from './class-parser'
+export { parseSequenceScript } from './sequence-parser'
+export type { ParsedSequenceDiagram } from './sequence-parser'
+export { parseFlowchartScript } from './flowchart-parser'
+export type { ParsedFlowchartDiagram } from './flowchart-parser'
