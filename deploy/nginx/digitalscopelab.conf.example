@@ -5,11 +5,12 @@
 # 前端由 Nginx 直接提供 Vite 构建产物，仅 API 由 Node 进程承载
 # （生产服务器 1GB RAM 的内存约束）。
 #
-# 真实站点目录（与 scripts/package-release.mjs 的 bundle 布局一致）：
-#   主站        /var/www/digitalscopelab.com
-#   Diagram     /var/www/diagram
-#   Admin       /var/www/admin
-#   API 进程    /opt/digitalscopelab/api-server（PM2: digitalscopelab-api）
+# 站点目录（Ecosystem v1 / Phase 5-6 统一注册；任何两个产品不共用会互相
+# 覆盖的 build root —— apex 由独立仓库 digitalscopelab-main 部署，目录见其仓库）：
+#   Diagram Landing  /var/www/digitalscopelab/diagram-landing（platform main-web）
+#   Diagram Editor   /var/www/digitalscopelab/diagram（platform diagram-web，/editor/*）
+#   Admin            /var/www/digitalscopelab/admin
+#   API 进程         /opt/digitalscopelab/api-server（PM2: dsl-platform-api）
 #
 # 注意：
 #   - panel.* 与 tools.* 已有独立配置（现有服务），本文件只声明显式
@@ -22,7 +23,9 @@ upstream digitalscopelab_api {
     keepalive 16;
 }
 
-# ---------- 主站：HTTP(80, apex+www) → HTTPS canonical；HTTPS www → HTTPS apex ----------
+# ---------- apex（HTTP→HTTPS 归一 + www→apex） ----------
+# ADR-020：digitalscopelab.com apex 永久归属独立仓库 digitalscopelab-main
+# （SSG 品牌总站；其完整 server 配置见该仓库 deploy/nginx 样例）。
 # 注意：apex 的 80 端口只此一个 server 块（此前存在重复定义，第二个块会被 Nginx 忽略并告警，已删）
 server {
     listen 80;
@@ -105,8 +108,28 @@ server {
     gzip_types text/plain text/css application/json application/javascript image/svg+xml;
     gzip_min_length 1024;
 
-    root /var/www/diagram;
+    # Phase 5（ADR-020/022）：根路径 = Diagram 产品 Landing（platform main-web），
+    # /editor/* = Diagram 编辑器（platform diagram-web，Vite base '/editor/'）
+    root /var/www/digitalscopelab/diagram-landing;
     index index.html;
+
+    # 编辑器子应用（独立构建产物，静态资源 1 年 immutable）
+    location ^~ /editor/assets/ {
+        alias /var/www/digitalscopelab/diagram/assets/;
+        access_log off;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+    location ^~ /editor/ {
+        alias /var/www/digitalscopelab/diagram/;
+        try_files $uri $uri/ /editor/index.html;
+    }
+
+    # 旧深链兼容：编辑器历史路径统一 301 到 /editor/*（不静默失效）
+    location ~ ^/(sql-to-er-diagram|projects|account|diagram)(/|$) {
+        return 301 /editor$request_uri;
+    }
 
     location /assets/ {
         access_log off;
