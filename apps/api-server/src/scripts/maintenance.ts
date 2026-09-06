@@ -1,4 +1,3 @@
-import path from 'node:path'
 
 import { z } from 'zod'
 
@@ -219,16 +218,23 @@ async function execute(plan: CleanupPlan): Promise<CleanupPlan> {
 }
 
 /** SQLite 加固：WAL + busy_timeout + foreign_keys（幂等，可重复执行） */
+/** PRAGMA 行结果可能含 BigInt（如 page_size）——日志 JSON 化前统一转字符串 */
+function jsonifyRows(rows: unknown): unknown {
+  return JSON.parse(
+    JSON.stringify(rows, (_key, value) => (typeof value === 'bigint' ? value.toString() : value)),
+  )
+}
+
 export async function applySqlitePragmas(): Promise<Record<string, unknown>> {
   const results: Record<string, unknown> = {}
   try {
     // SQLite PRAGMA 经由查询接口执行（execute 不允许返回结果）
     const journal = await prisma.$queryRawUnsafe('PRAGMA journal_mode=WAL')
-    results.journalMode = journal
+    results.journalMode = jsonifyRows(journal)
     await prisma.$queryRawUnsafe('PRAGMA busy_timeout=5000')
     await prisma.$queryRawUnsafe('PRAGMA foreign_keys=ON')
     const fk = await prisma.$queryRawUnsafe('PRAGMA foreign_keys')
-    results.foreignKeys = fk
+    results.foreignKeys = jsonifyRows(fk)
     results.ok = true
   } catch (error) {
     results.ok = false
@@ -242,6 +248,8 @@ async function main(): Promise<void> {
 
   if (args.dryRun) {
     const plan = await buildPlan()
+    // CLI 工具的标准输出（非服务日志）
+    // eslint-disable-next-line no-console
     console.log(
       JSON.stringify(
         {
@@ -259,20 +267,11 @@ async function main(): Promise<void> {
 
   const plan = await buildPlan()
   const executed = await execute(plan)
+  // eslint-disable-next-line no-console
   console.log(JSON.stringify({ mode: 'execute', planned: plan, deleted: executed }, null, 2))
 }
 
-if (
-  process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) ===
-    path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
-) {
-  void main()
-    .catch((error) => {
-      console.error('维护脚本失败：', error)
-      process.exitCode = 1
-    })
-    .finally(() => void prisma.$disconnect())
-}
 
+// CLI 入口独立文件（maintenance-cli.ts）：本模块被 tsup 打包进 dist/index.js
+// （applySqlitePragmas 共享），任何 auto-run 守卫都会在服务启动时误执行维护。
 export { buildPlan, execute, main as runMaintenance, RETENTION }

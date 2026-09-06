@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
-  entry: ['src/index.ts', 'src/scripts/maintenance.ts'],
+  entry: ['src/index.ts', 'src/scripts/maintenance-cli.ts'],
   format: ['esm'],
   target: 'node20',
   platform: 'node',

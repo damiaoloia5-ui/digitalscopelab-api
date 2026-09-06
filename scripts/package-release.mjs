@@ -30,7 +30,7 @@ const ROOT = process.cwd()
 
 const REQUIRED = [
   'apps/api-server/dist/index.js',
-  'apps/api-server/dist/scripts/maintenance.js',
+  'apps/api-server/dist/scripts/maintenance-cli.js',
   'apps/main-web/dist/index.html',
   'apps/diagram-web/dist/index.html',
   'apps/admin-web/dist/index.html',
@@ -72,7 +72,7 @@ function buildReleasePackageJson(original) {
     start: 'node dist/index.js',
     migrate: 'prisma migrate deploy',
     generate: 'prisma generate',
-    maintenance: 'node dist/scripts/maintenance.js',
+    maintenance: 'node dist/scripts/maintenance-cli.js',
     postinstall: 'prisma generate',
   }
   return pkg
