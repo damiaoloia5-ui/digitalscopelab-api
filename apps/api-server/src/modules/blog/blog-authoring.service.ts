@@ -5,6 +5,11 @@ import type { BlogPostKind } from '@digitalscopelab/types'
 import { NotFoundError } from '../../lib/errors'
 
 import { getBlogPrisma } from './blog.client'
+import {
+  SLUG_FILLER_WORDS,
+  SLUG_GLOSSARY_MAP,
+  SLUG_GLOSSARY_MAX_ZH_LENGTH,
+} from './blog-slug-glossary'
 import { renderBlogPreview, type BlogRenderResult } from './blog.service'
 
 /**
@@ -49,7 +54,10 @@ export interface SeriesProgressItem {
   total: number
   publishedCount: number
   publishedOrders: number[]
-  nextOrder: number
+  /** 下一篇 = max(已占用 order)+1（作者心智的「接着写」，v1.1 语义修正） */
+  nextSequentialOrder: number
+  /** 1..max 中未占用的 order（缺失章节信号，供「补缺」入口） */
+  missingOrders: number[]
   writingOrders: SeriesWritingOrder[]
 }
 
@@ -59,21 +67,59 @@ export interface DraftHealthData {
   unpublished: number
 }
 
+/** 本周写作统计（周一 00:00 本地时区起算，v1.1 / Audit #1） */
+export interface WeeklyStatsData {
+  /** 本周新建（createdAt）的 Post 数 */
+  postsStarted: number
+  /** 本周发布（publishedAt）的 Post 数 */
+  postsPublished: number
+  /** 本周有内容变化（updatedAt）的 Post 字数之和（CJK + latin 词×1.6 近似） */
+  wordsWritten: number
+}
+
 export interface AuthoringDashboardData {
   continueWriting: ContinueWritingItem[]
   recentPublished: RecentPublishedItem[]
   seriesProgress: SeriesProgressItem[]
   draftHealth: DraftHealthData
+  weeklyStats: WeeklyStatsData
 }
 
 /** 草稿健康度阈值：超过 14 天未更新的 Draft 视为 stale */
 const STALE_DAYS = 14
 
+/** 本周一 00:00（本地时区）：weeklyStats 起算点 */
+function startOfWeek(now = new Date()): Date {
+  const daysSinceMonday = (now.getDay() + 6) % 7
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysSinceMonday)
+}
+
+const WORD_CJK_RE = /[\u3400-\u9fff\uF900-\uFAFF\u3040-\u30ff\uac00-\ud7af]/g
+const WORD_LATIN_RE = /[A-Za-z0-9][A-Za-z0-9'’\-_]*/g
+
+/** 字数近似（与 admin-web stats.ts 同口径）：CJK 字符数 + latin 词数×1.6 */
+function approximateWordCount(content: string): number {
+  const cjk = (content.match(WORD_CJK_RE) ?? []).length
+  const latinWords = (content.match(WORD_LATIN_RE) ?? []).length
+  return cjk + Math.round(latinWords * 1.6)
+}
+
 export async function getAuthoringDashboard(): Promise<AuthoringDashboardData> {
   const blog = getBlogPrisma()
   const staleCutoff = new Date(Date.now() - STALE_DAYS * 24 * 60 * 60 * 1000)
+  const weekStart = startOfWeek()
 
-  const [drafts, published, seriesRows, unpublished, stale, missingSeo] = await Promise.all([
+  const [
+    drafts,
+    published,
+    seriesRows,
+    unpublished,
+    stale,
+    missingSeo,
+    postsStarted,
+    postsPublished,
+    weekUpdated,
+  ] = await Promise.all([
     blog.post.findMany({
       where: { status: 'DRAFT' },
       orderBy: { updatedAt: 'desc' },
@@ -115,6 +161,10 @@ export async function getAuthoringDashboard(): Promise<AuthoringDashboardData> {
         ],
       },
     }),
+    // weeklyStats：本周新建 / 本周发布 / 本周有内容变化的字数（Audit #1）
+    blog.post.count({ where: { createdAt: { gte: weekStart } } }),
+    blog.post.count({ where: { publishedAt: { gte: weekStart } } }),
+    blog.post.findMany({ where: { updatedAt: { gte: weekStart } }, select: { content: true } }),
   ])
 
   return {
@@ -142,22 +192,33 @@ export async function getAuthoringDashboard(): Promise<AuthoringDashboardData> {
         .map((item) => item.order)
         .sort((a, b) => a - b)
       const occupied = new Set(series.items.map((item) => item.order))
-      // nextOrder = 最小未占用 order（从 1 起）
-      let nextOrder = 1
-      while (occupied.has(nextOrder)) nextOrder += 1
+      const maxOrder = series.items.reduce((max, item) => Math.max(max, item.order), 0)
+      // nextSequentialOrder = max(已占用 order)+1：「接着写」的作者心智（Audit #2）
+      const nextSequentialOrder = maxOrder + 1
+      // missingOrders = 1..max 中未占用：序列缺口（补缺信号）
+      const missingOrders: number[] = []
+      for (let order = 1; order <= maxOrder; order += 1) {
+        if (!occupied.has(order)) missingOrders.push(order)
+      }
       return {
         slug: series.slug,
         title: series.title,
         total: series.total,
         publishedCount: publishedOrders.length,
         publishedOrders,
-        nextOrder,
+        nextSequentialOrder,
+        missingOrders,
         writingOrders: series.items
           .filter((item) => item.post.status !== 'PUBLISHED')
           .map((item) => ({ order: item.order, title: item.post.title, id: item.postId })),
       }
     }),
     draftHealth: { stale, missingSeo, unpublished },
+    weeklyStats: {
+      postsStarted,
+      postsPublished,
+      wordsWritten: weekUpdated.reduce((sum, post) => sum + approximateWordCount(post.content), 0),
+    },
   }
 }
 
@@ -173,7 +234,7 @@ export async function previewBlogPostWithContent(
   return renderBlogPreview(content)
 }
 
-/* ---------------- slug 建议（本地规则） ---------------- */
+/* ---------------- slug 建议（本地规则 + 技术词表，v1.1） ---------------- */
 
 export interface SlugSuggestion {
   slug: string
@@ -181,7 +242,7 @@ export interface SlugSuggestion {
   source: 'pinyin' | 'en' | 'fallback'
 }
 
-const SLUG_MAX_LENGTH = 60
+const SLUG_MAX_LENGTH = 48
 
 function slugifyLoose(input: string): string {
   return input
@@ -196,39 +257,84 @@ function truncateSlug(slug: string): string {
   return trimmed
 }
 
+/** 未命中词表的中文片段允许的最大长度（>3 字的碎片直接丢弃，避免整句拼音） */
+const PINYIN_SEGMENT_MAX_ZH_LENGTH = 3
+/** 每个候选最多保留的拼音段数（超出的碎片丢弃） */
+const PINYIN_SEGMENT_MAX_COUNT = 2
+
 interface SlugToken {
-  /** 英文/数字词（原样保留，小写） */
-  en?: string
-  /** 中文字段的逐字全拼音节 */
-  syllables?: string[]
+  /** 参与候选的 slug 词（英文原词 / 词表映射 / 拼音） */
+  word: string
+  /** 标题里本来就是英文的词（候选③ english-first 重排用） */
+  fromTitle: boolean
 }
 
-/** 标题分词：英文数字串保留原词，中文串转全拼音节（按连续中文段分组） */
+/** 中文串贪心最长匹配词表：命中的转英文，未命中的短碎片（≤3 字）取整段全拼 */
+function tokenizeZhSegment(segment: string, out: SlugToken[]): void {
+  let buffer = ''
+  let pinyinCount = 0
+
+  const flush = (): void => {
+    if (buffer.length === 0) return
+    if (buffer.length <= PINYIN_SEGMENT_MAX_ZH_LENGTH && pinyinCount < PINYIN_SEGMENT_MAX_COUNT) {
+      const word = pinyin(buffer, { toneType: 'none', type: 'string' }).replace(/[^a-z]/g, '')
+      if (word.length > 0) {
+        out.push({ word, fromTitle: false })
+        pinyinCount += 1
+      }
+    }
+    buffer = ''
+  }
+
+  let pos = 0
+  while (pos < segment.length) {
+    let matched: string | null = null
+    const maxLength = Math.min(SLUG_GLOSSARY_MAX_ZH_LENGTH, segment.length - pos)
+    for (let length = maxLength; length >= 1; length -= 1) {
+      const piece = segment.slice(pos, pos + length)
+      const mapped = SLUG_GLOSSARY_MAP.get(piece)
+      if (mapped !== undefined && mapped.length > 0) {
+        matched = mapped
+        pos += length
+        break
+      }
+    }
+    if (matched !== null) {
+      flush()
+      out.push({ word: matched, fromTitle: false })
+    } else {
+      buffer += segment[pos]
+      pos += 1
+    }
+  }
+  flush()
+}
+
+/**
+ * 标题切词：英文/数字词原样保留；中文段经词表贪心匹配（命中→英文），
+ * 未命中的 ≤3 字碎片取整段全拼（不按字缩写），>3 字碎片丢弃（防整句拼音）。
+ */
 function tokenizeTitle(title: string): SlugToken[] {
   const tokens: SlugToken[] = []
   const segments = title.match(/[A-Za-z0-9]+|[\u4e00-\u9fff]+/g) ?? []
   for (const segment of segments) {
     if (/^[\u4e00-\u9fff]+$/.test(segment)) {
-      const syllables = pinyin(segment, { toneType: 'none', type: 'array' }).map((item) =>
-        item.replace(/[^a-z]/gi, ''),
-      )
-      if (syllables.length > 0) tokens.push({ syllables })
+      tokenizeZhSegment(segment, tokens)
     } else {
-      tokens.push({ en: segment.toLowerCase() })
+      tokens.push({ word: segment.toLowerCase(), fromTitle: true })
     }
   }
   return tokens
 }
 
-/** 由标题生成去重后的候选 slug 列表（全拼连写 / 首字母 / 英文词+序号） */
+/** 由标题生成去重后的候选 slug 列表（词表全量 / 去虚词 / english-first） */
 function buildSlugCandidates(
   title: string,
   locale: string,
 ): Array<{ slug: string; source: 'pinyin' | 'en' }> {
   const tokens = tokenizeTitle(title)
-  // 中文策略触发条件：locale 声明为中文，或标题本身含 CJK 字符
-  const hasZh =
-    locale.toLowerCase().startsWith('zh') || tokens.some((token) => token.syllables !== undefined)
+  // 中文策略触发条件：locale 声明为中文，或标题切词出现非英文标题词（词表映射/拼音）
+  const hasZh = locale.toLowerCase().startsWith('zh') || tokens.some((token) => !token.fromTitle)
   const baseSource: 'pinyin' | 'en' = hasZh ? 'pinyin' : 'en'
   const candidates: Array<{ slug: string; source: 'pinyin' | 'en' }> = []
 
@@ -238,40 +344,33 @@ function buildSlugCandidates(
     }
   }
 
-  // 候选 1：全拼连写（中文段内音节相连，段之间与英文词以连字符分隔）
-  const full = truncateSlug(
-    slugifyLoose(
-      tokens
-        .map((token) => token.en ?? token.syllables?.join('') ?? '')
-        .filter((part) => part.length > 0)
-        .join('-'),
-    ),
-  )
+  // 候选 ①：全部映射词 + 英文词，按标题原顺序
+  const full = truncateSlug(slugifyLoose(tokens.map((token) => token.word).join('-')))
   if (full.length === 0) return candidates
   push(full, baseSource)
 
-  // 候选 2：拼音首字母（英文词保留全词）
-  const initials = truncateSlug(
+  // 候选 ②：同 ① 但去掉 from-scratch/intro 等虚词映射
+  const withoutFiller = truncateSlug(
     slugifyLoose(
       tokens
-        .map((token) => token.en ?? token.syllables?.map((syllable) => syllable[0]).join('') ?? '')
-        .filter((part) => part.length > 0)
+        .filter((token) => !SLUG_FILLER_WORDS.includes(token.word))
+        .map((token) => token.word)
         .join('-'),
     ),
   )
-  push(initials, baseSource)
+  push(withoutFiller, baseSource)
 
-  // 候选 3：英文词 + 序号（无英文词时退化为全拼 + 序号）
-  const enWords = tokens.filter((token) => token.en !== undefined)
-  const third =
-    enWords.length > 0
-      ? truncateSlug(slugifyLoose(enWords.map((token) => token.en ?? '').join('-')))
-      : ''
-  if (third.length > 0) {
-    push(third, 'en')
-  }
+  // 候选 ③：英文词优先重排（标题英文词在前，词表/拼音词随后）
+  const enFirst = truncateSlug(
+    slugifyLoose(
+      [...tokens.filter((token) => token.fromTitle), ...tokens.filter((token) => !token.fromTitle)]
+        .map((token) => token.word)
+        .join('-'),
+    ),
+  )
+  if (enFirst !== full) push(enFirst, baseSource)
 
-  // 兜底补足 3 个候选（全拼 + 递增序号）
+  // 兜底补足 3 个候选（首个候选 + 递增序号）
   let sequence = 2
   while (candidates.length < 3) {
     push(truncateSlug(`${full}-${sequence}`), baseSource)

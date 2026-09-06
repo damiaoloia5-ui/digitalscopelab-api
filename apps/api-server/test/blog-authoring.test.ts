@@ -127,10 +127,12 @@ describe('Dashboard 聚合', () => {
         total: number
         publishedCount: number
         publishedOrders: number[]
-        nextOrder: number
+        nextSequentialOrder: number
+        missingOrders: number[]
         writingOrders: Array<{ order: number; title: string; id: string }>
       }>
       draftHealth: { stale: number; missingSeo: number; unpublished: number }
+      weeklyStats: { postsStarted: number; postsPublished: number; wordsWritten: number }
     }
 
     // 继续写作：草稿按更新时间倒序，wordCount = content 长度估算
@@ -144,19 +146,64 @@ describe('Dashboard 聚合', () => {
     expect(data.recentPublished.some((item) => item.id === publishedPost.id)).toBe(true)
     expect(data.recentPublished[0]?.publishedAt).not.toBeNull()
 
-    // 系列进度：已发布 [1]，nextOrder=2（最小未占用），写作中 [{order:3}]
+    // 系列进度：已发布 [1]、写作中 [3] → nextSequentialOrder=4（max+1）、缺失 [2]
     const series = data.seriesProgress.find((item) => item.slug === 'server-series')
     expect(series).toBeDefined()
     expect(series?.total).toBe(5)
     expect(series?.publishedCount).toBe(1)
     expect(series?.publishedOrders).toEqual([1])
-    expect(series?.nextOrder).toBe(2)
+    expect(series?.nextSequentialOrder).toBe(4)
+    expect(series?.missingOrders).toEqual([2])
     expect(series?.writingOrders).toEqual([{ order: 3, title: '第三篇：调优', id: draftPost.id }])
 
     // 草稿健康度：3 个 DRAFT，1 个 stale，2 个缺 SEO
     expect(data.draftHealth.unpublished).toBe(3)
     expect(data.draftHealth.stale).toBe(1)
     expect(data.draftHealth.missingSeo).toBe(2)
+
+    // weeklyStats：本周新建 4 篇、发布 1 篇；stalePost 的 updatedAt 已回拨 16 天，
+    // 字数只计本周更新的 3 篇（approximateWordCount：CJK 字符 + latin 词×1.6）
+    //   publishedPost '# 第一篇正文' → 5；draftPost '# 第三篇正文内容' → 7；其余空内容 → 0
+    expect(data.weeklyStats.postsStarted).toBe(4)
+    expect(data.weeklyStats.postsPublished).toBe(1)
+    expect(data.weeklyStats.wordsWritten).toBe(12)
+  })
+
+  it('seriesProgress：已占用 2-5 → 下一篇 6、缺失 [1]（Audit #2 语义）', async () => {
+    const cookie = await loginAdmin('13822221008')
+
+    await request(app)
+      .post('/api/v1/admin/blog/series')
+      .set('Cookie', cookie)
+      .send({ title: '缺口系列', slug: 'gap-series', total: 7 })
+
+    for (const order of [2, 3, 4, 5]) {
+      const created = await createPost(cookie, {
+        title: `缺口系列 ${order}`,
+        slug: `gap-post-${order}`,
+        seriesSlug: 'gap-series',
+        seriesOrder: order,
+      })
+      if (order === 5) continue
+      await request(app)
+        .post(`/api/v1/admin/blog/posts/${created.id}/publish`)
+        .set('Cookie', cookie)
+    }
+
+    const dashboard = await request(app).get('/api/v1/admin/blog/dashboard').set('Cookie', cookie)
+    const series = (
+      dashboard.body.data as {
+        seriesProgress: Array<{
+          slug: string
+          publishedOrders: number[]
+          nextSequentialOrder: number
+          missingOrders: number[]
+        }>
+      }
+    ).seriesProgress.find((item) => item.slug === 'gap-series')
+    expect(series?.publishedOrders).toEqual([2, 3, 4])
+    expect(series?.nextSequentialOrder).toBe(6)
+    expect(series?.missingOrders).toEqual([1])
   })
 
   it('匿名访问 → 401', async () => {
@@ -210,12 +257,12 @@ describe('乐观锁（expectedUpdatedAt）', () => {
 })
 
 describe('slug 建议', () => {
-  it('中文标题 → 拼音候选（全拼/首字母/序号），并与现有 slug 比对可用性', async () => {
+  it('中英混合技术标题：词表映射优先，拼音仅限短碎片（Audit #3 验收样例）', async () => {
     const cookie = await loginAdmin('13822221003')
 
     const suggest = await request(app)
       .get('/api/v1/admin/blog/slug-suggest')
-      .query({ title: '构建服务器实战指南', locale: 'zh-CN' })
+      .query({ title: 'Ubuntu服务器部署Nginx完整教程', locale: 'zh-CN' })
       .set('Cookie', cookie)
     expect(suggest.status).toBe(200)
     const suggestions = (
@@ -224,22 +271,47 @@ describe('slug 建议', () => {
       }
     ).suggestions
     expect(suggestions.length).toBe(3)
-    expect(suggestions[0]?.slug).toBe('goujianfuwuqishizhanzhinan')
-    expect(suggestions[1]?.slug).toBe('gjfwqszzn')
-    expect(suggestions.every((item) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(item.slug))).toBe(true)
-    expect(suggestions.every((item) => item.available)).toBe(true)
+    // 候选一：词表映射 + 英文词按原顺序（≤48 字符、无整句拼音）
+    expect(suggestions[0]?.slug).toBe('ubuntu-server-deploy-nginx-full-tutorial')
     expect(suggestions[0]?.source).toBe('pinyin')
+    for (const item of suggestions) {
+      expect(item.slug.length).toBeLessThanOrEqual(48)
+      expect(item.slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+    }
+    expect(suggestions.every((item) => item.available)).toBe(true)
+    // 关键词覆盖：server / nginx / tutorial 均在首个候选中
+    expect(suggestions[0]?.slug).toContain('server')
+    expect(suggestions[0]?.slug).toContain('nginx')
+    expect(suggestions[0]?.slug).toContain('tutorial')
 
     // 占用第一个候选 → available 翻转
-    await createPost(cookie, { slug: 'goujianfuwuqishizhanzhinan' })
+    await createPost(cookie, { slug: 'ubuntu-server-deploy-nginx-full-tutorial' })
     const again = await request(app)
       .get('/api/v1/admin/blog/slug-suggest')
-      .query({ title: '构建服务器实战指南' })
+      .query({ title: 'Ubuntu服务器部署Nginx完整教程' })
       .set('Cookie', cookie)
     const second = (again.body.data as { suggestions: Array<{ slug: string; available: boolean }> })
       .suggestions
     expect(second[0]?.available).toBe(false)
     expect(second[1]?.available).toBe(true)
+  })
+
+  it('「从零」类虚词保留在候选一、候选二去虚词；未命中词表短片段取全拼', async () => {
+    const cookie = await loginAdmin('13822221009')
+
+    const suggest = await request(app)
+      .get('/api/v1/admin/blog/slug-suggest')
+      .query({ title: '从零搭建个人服务器', locale: 'zh-CN' })
+      .set('Cookie', cookie)
+    const suggestions = (
+      suggest.body.data as { suggestions: Array<{ slug: string; source: string }> }
+    ).suggestions
+    // 候选一：from-scratch-build-geren-server（个人 未命中词表 → 全拼整段）
+    expect(suggestions[0]?.slug).toBe('from-scratch-build-geren-server')
+    expect(suggestions[0]?.slug.length).toBeLessThanOrEqual(48)
+    // 候选二：去掉 from-scratch 虚词
+    expect(suggestions[1]?.slug).toBe('build-geren-server')
+    expect(suggestions.some((item) => !item.slug.includes('from-scratch'))).toBe(true)
   })
 
   it('英文标题 → 英文词候选；空结果回退 post-<yyyymmdd>', async () => {

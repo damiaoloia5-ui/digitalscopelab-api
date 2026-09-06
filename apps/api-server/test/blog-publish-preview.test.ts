@@ -115,6 +115,9 @@ describe('发布重建 Webhook（HMAC + 时间戳防重放）', () => {
       .set('Cookie', cookie)
     expect(publish.status).toBe(200)
 
+    // v1.1 / Audit #4：publish 响应携带 webhook 状态（重建已触发）
+    expect((publish.body.data as { webhook: string }).webhook).toBe('webhook 204')
+
     // 接收器收到：时间戳新鲜 + 签名 = HMAC(secret, `${ts}:${body}`)
     expect(rebuildReceived.length).toBe(1)
     const received = rebuildReceived[0]
@@ -141,6 +144,8 @@ describe('发布重建 Webhook（HMAC + 时间戳防重放）', () => {
       .post(`/api/v1/admin/blog/posts/${draft.id}/publish`)
       .set('Cookie', cookie)
     expect(publish.status).toBe(200)
+    // webhook 字段：未配置 → skipped（内容已发布，重建未触发）
+    expect((publish.body.data as { webhook: string }).webhook).toBe('skipped')
 
     const logs = await request(app).get('/api/v1/admin/logs').set('Cookie', cookie)
     const publishLog = (logs.body.data.items as Array<{ action: string; detail: string }>).find(

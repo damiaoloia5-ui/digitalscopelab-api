@@ -483,7 +483,10 @@ async function triggerBlogRebuild(publishContext: {
   }
 }
 
-export async function publishBlogPost(adminId: string, id: string): Promise<BlogPostDetail> {
+/** 发布响应：文章详情 + webhook 状态（v1.1 / Audit #4，供 Publish 成功视图展示） */
+export type BlogPostPublishResult = BlogPostDetail & { webhook: string }
+
+export async function publishBlogPost(adminId: string, id: string): Promise<BlogPostPublishResult> {
   const blog = getBlogPrisma()
   const post = await blog.post.findUnique({ where: { id } })
   if (post === null) throw new NotFoundError('文章不存在')
@@ -513,7 +516,7 @@ export async function publishBlogPost(adminId: string, id: string): Promise<Blog
     targetId: id,
     detail: { slug: post.slug, webhook },
   })
-  return getBlogPost(id)
+  return { ...(await getBlogPost(id)), webhook }
 }
 
 /** Blog 管线渲染结果（Phase 8F 契约，与 blog 仓预览端点一致） */
