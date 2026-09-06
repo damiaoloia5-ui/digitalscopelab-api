@@ -33,9 +33,11 @@ const EXCLUDED_DIRS = new Set([
   '.vite',
   '.cache',
   'logs',
+  '.vscode',
 ])
 const EXCLUDED_FILES = new Set(['pnpm-lock.yaml.sha256', 'tsconfig.tsbuildinfo', '.vscode.zip'])
 const EXCLUDED_FILE_PATTERNS = [
+  /\.zip$/,
   /^\.env($|\.)/,
   /\.db(-journal|-wal|-shm)?$/,
   /\.sqlite($|\.)/,

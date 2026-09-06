@@ -362,3 +362,32 @@ READY FOR TENCENT CLOUD STAGING（等待用户授权连接后再执行；本轮�
 
 - 全仓 44 文件 361 用例（较 v0.11 +42）；浏览器 E2E：五新图种 + 时序专用编辑器 +
   ER 双表示法回归全部通过（零重叠/包络真实/标签渲染/校验通过）
+
+## 2026-09-06 · C10–C12：文档同步、全量回归与 v0.12.0-rc.1 发布候选
+
+### C11 全量回归（发现并修复 2 个真实缺陷）
+
+- maintenance.ts auto-run 守卫在 tsup 打包进 index.js 后失效（服务启动即误执行
+  维护）→ 独立 maintenance-cli.ts 入口
+- applySqlitePragmas 返回 BigInt 时 JSON 日志崩溃（服务启动失败）→ 行结果 jsonify
+- 实测：fresh node_modules 361 测试通过；fresh DB migrate 10 表；
+  production-like health/ready ok；mock 生产拒绝启动；maintenance --dry-run 可执行；
+  十图种 E2E 回归通过
+
+### C12 最终 RC 与 Dry Deployment 演练
+
+- 版本 0.12.0；verify:production-build 通过（api.digitalscopelab.com 已注入）
+- 工件：source 315 文件 / release 115 文件 audit 全 0（DB/env/私钥/node_modules/
+  coverage/git = 0）
+- Dry Deployment（干净目录仅用 release tar.gz）：解压 → pnpm install --prod →
+  npx prisma generate → migrate deploy（10 表）→ node dist/index.js →
+  health/ready ok（v0.12.0）→ 静态文件就位 → maintenance --dry-run →
+  backup .sqlite.gz 成功
+- 演练发现并修复：pnpm 10/11 阻止依赖构建脚本（package.json pnpm 字段已废弃 →
+  随包 pnpm-workspace.yaml onlyBuiltDependencies；含全角括号中文注释会破坏 pnpm
+  的 YAML 解析）；backup-db.mjs 硬编码仓库路径 → DATABASE_URL 感知（两种布局）；
+  部署文档对齐实测（显式 npx prisma generate 步骤）
+
+### 判定
+
+READY FOR TENCENT CLOUD STAGING（等待授权；按指令停止于本地 RC）。

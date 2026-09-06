@@ -1,6 +1,6 @@
 {
   "name": "digitalscopelab-platform",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "description": "DigitalScopeLab 平台工程 Monorepo：主站、DigitalScope Diagram、管理后台与统一 API 服务",
   "type": "module",

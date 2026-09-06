@@ -73,9 +73,22 @@ function buildReleasePackageJson(original) {
     migrate: 'prisma migrate deploy',
     generate: 'prisma generate',
     maintenance: 'node dist/scripts/maintenance-cli.js',
-    postinstall: 'prisma generate',
   }
   return pkg
+}
+
+/** pnpm 10/11 默认阻止依赖构建脚本；allowlist 的新家是 pnpm-workspace.yaml
+ *  （package.json 的 pnpm 字段自 pnpm 11 起不再读取）——随包携带。 */
+function buildReleasePnpmWorkspaceYaml() {
+  // 不写注释：pnpm 内置 YAML 解析器对含全角括号的中文注释报 bad indentation
+  return [
+    'onlyBuiltDependencies:',
+    '  - prisma',
+    '  - "@prisma/client"',
+    '  - "@prisma/engines"',
+    '  - "@node-rs/argon2"',
+    '',
+  ].join('\n')
 }
 
 /** 硬审计：DB/env/密钥/开发垃圾零容忍，输出文件清单计数 */
@@ -137,7 +150,8 @@ function main() {
   copyDir(path.join(ROOT, 'apps/api-server/prisma'), path.join(bundleDir, 'api-server/prisma'), {
     exclude: (src) =>
       statSync(src).isFile() &&
-      (/\.(db|sqlite|sqlite3)$/i.test(path.basename(src)) || /-(wal|shm)$/i.test(path.basename(src))),
+      (/\.(db|sqlite|sqlite3)$/i.test(path.basename(src)) ||
+        /-(wal|shm)$/i.test(path.basename(src))),
   })
   mkdirSync(path.join(bundleDir, 'api-server/prisma/data'), { recursive: true })
   writeFileSync(path.join(bundleDir, 'api-server/prisma/data/.gitkeep'), '')
@@ -149,6 +163,10 @@ function main() {
     path.join(bundleDir, 'api-server/package.json'),
     JSON.stringify(buildReleasePackageJson(originalPkg), null, 2) + '\n',
   )
+  writeFileSync(
+    path.join(bundleDir, 'api-server/pnpm-workspace.yaml'),
+    buildReleasePnpmWorkspaceYaml(),
+  )
 
   // Web 静态文件
   for (const app of ['main-web', 'diagram-web', 'admin-web']) {
@@ -157,7 +175,12 @@ function main() {
 
   // 运维脚本与部署配置
   mkdirSync(path.join(bundleDir, 'scripts'), { recursive: true })
-  for (const script of ['backup-db.mjs', 'health-check.mjs', 'restore-rehearsal.mjs', 'sync-version.mjs']) {
+  for (const script of [
+    'backup-db.mjs',
+    'health-check.mjs',
+    'restore-rehearsal.mjs',
+    'sync-version.mjs',
+  ]) {
     copyFileSync(path.join(ROOT, 'scripts', script), path.join(bundleDir, 'scripts', script))
   }
   copyFileSync(

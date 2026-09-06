@@ -58,7 +58,8 @@ digitalscopelab-release-v<ver>/
    ```bash
    cd /opt/digitalscopelab/api-server
    cp .env.example .env   # 填入目标环境值（见下表；严禁提交/打包真实 .env）
-   pnpm install --prod    # prisma CLI 随清单安装；postinstall 自动 prisma generate
+   pnpm install --prod    # 依赖安装（pnpm 10+ 的构建放行清单随包 pnpm-workspace.yaml）
+   npx prisma generate    # 显式生成 Prisma Client（幂等；不依赖 install 钩子）
    ```
 4. 数据库迁移（Fresh DB 也走同一路径）：
    ```bash

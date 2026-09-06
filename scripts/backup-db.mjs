@@ -3,6 +3,10 @@
  * SQLite 备份（在线安全备份 + gzip + 轮转）。
  *
  * 用法：node scripts/backup-db.mjs [数据库文件路径] [备份目录] [保留份数=7]
+ * 路径解析顺序（仓库 / Release 工件两种布局都能跑）：
+ *   1. 显式参数
+ *   2. DATABASE_URL（file: 相对路径按 prisma/schema.prisma 所在目录解析，与 Prisma 一致）
+ *   3. 仓库默认 apps/api-server/prisma/data/dev.db
  * 原理：SQLite `VACUUM INTO` 生成在线一致性快照（等价 .backup），随后 gzip 压缩轮转。
  *       无外部 CLI 依赖（跨平台，生产 Linux 同样适用）。
  */
@@ -11,19 +15,48 @@ import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'n
 import { gzipSync } from 'node:zlib'
 import path from 'node:path'
 
+function resolveDatabasePath(explicit) {
+  if (explicit !== undefined) return explicit
+  const url = process.env.DATABASE_URL
+  if (typeof url === 'string' && url.startsWith('file:')) {
+    let target = url.slice('file:'.length).replace(/\?.*$/, '')
+    if (!path.isAbsolute(target)) {
+      // Prisma 约定：相对路径相对 schema.prisma 所在目录
+      const schemaDir = existsSync('prisma/schema.prisma')
+        ? path.resolve('prisma')
+        : path.resolve('api-server/prisma') // Release 工件：脚本在 bundle 根 scripts/ 下运行
+      target = path.join(schemaDir, target)
+    }
+    return target
+  }
+  return 'apps/api-server/prisma/data/dev.db'
+}
+
 const args = process.argv.slice(2)
-const databasePath = args[0] ?? 'apps/api-server/prisma/data/dev.db'
+const databasePath = resolveDatabasePath(args[0])
 const backupDir = args[1] ?? 'backups'
 const keep = Number.parseInt(args[2] ?? '7', 10)
 
 if (!existsSync(databasePath)) {
-  console.error(`数据库文件不存在：${databasePath}`)
+  console.error(`数据库文件不存在：${databasePath}（可用参数或 DATABASE_URL 指定）`)
   process.exit(1)
 }
 mkdirSync(backupDir, { recursive: true })
 
-const require = createRequire(path.resolve('apps/api-server/package.json'))
-const { PrismaClient } = require('@prisma/client')
+// @prisma/client 解析：Release 布局在 api-server/node_modules；仓库布局在 apps/api-server
+function resolvePrismaClient() {
+  const candidates = [
+    path.resolve('api-server/node_modules/@prisma/client'),
+    path.resolve('apps/api-server/node_modules/@prisma/client'),
+    path.resolve('node_modules/@prisma/client'),
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return createRequire(path.join(candidate, 'noop.js'))
+  }
+  return createRequire(path.resolve('package.json'))
+}
+const clientRequire = resolvePrismaClient()
+const { PrismaClient } = clientRequire('@prisma/client')
 
 const prisma = new PrismaClient({
   datasourceUrl: `file:${path.resolve(databasePath)}`,

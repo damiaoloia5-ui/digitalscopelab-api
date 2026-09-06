@@ -427,7 +427,7 @@ DiagramDocument ──► 自动布局 / 导出
 | C8 | 架构图（15+ 预置组件类型 + 自定义组件 + Group/Layer 参与布局 + 协议标签） | C2 | ⬜ |
 | C9 | 统一 UX：落地页 10 图种分组 / 路由 / 项目徽章全覆盖 / Admin 类型筛选 / 示例模板 | C3-C8 | ⬜ |
 | C10 | 文档与 Feature Truth：README/CHANGELOG/DEPLOYMENT 单一真相/RUNBOOK/API/ARCHITECTURE/DATABASE 同步 | C9 | ✅ |
-| C11 | 全量本地回归：clean install / fresh DB / production-like / 每图种 E2E / 视觉验收 / 规模夹具 / 安全回归 | C10 | 🔄 |
+| C11 | 全量本地回归：clean install / fresh DB / production-like / 每图种 E2E / 视觉验收 / 规模夹具 / 安全回归 | C10 | ✅ |
 | C12 | 最终 RC：版本 0.12.0 / 双工件 / Dry Deployment 演练 / tag v0.12.0-rc.1 | C11 | ⬜ |
 
 ## 冻结范围（最终首发矩阵，9 类）
