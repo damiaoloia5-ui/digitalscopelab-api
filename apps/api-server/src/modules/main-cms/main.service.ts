@@ -1,0 +1,629 @@
+import { createHmac } from 'node:crypto'
+
+import { z } from 'zod'
+
+import { getEnv } from '../../config/env'
+import { ConflictError, NotFoundError, ValidationError } from '../../lib/errors'
+import { logger } from '../../lib/logger'
+
+import { logAdminAction } from '../admin/audit'
+import { getMainPrisma } from './main.client'
+
+/**
+ * Main CMS 领域服务（Ecosystem v1 / Phase 4，ADR-022）。
+ *
+ * - 内容边界：只管理 main 站真正需要后台改变的内容（产品矩阵/工具/更新日志）；
+ * - 双语不变式在服务端复刻 main 仓 config.spec.ts（URL 域白名单/枚举/
+ *   featured 1-3/双语非空）——「禁止假 URL」是产品级硬约束；
+ * - 工作表即草稿；Publish = 全量校验 → 快照 → HMAC 签名 Webhook → 记录
+ *   （Publishing/Published/Failed）；仅 Publish 触发正式发布。
+ */
+
+export interface LocalizedText {
+  zhCN: string
+  enUS: string
+}
+
+export interface ServiceLinks {
+  docs?: string
+  repo?: string
+  changelog?: string
+}
+
+const localizedTextSchema = z.object({
+  zhCN: z.string().trim().min(1, '双语字段 zhCN 不能为空'),
+  enUS: z.string().trim().min(1, '双语字段 enUS 不能为空'),
+})
+
+const SERVICE_CATEGORIES = ['product', 'tool', 'service', 'project'] as const
+const SERVICE_STATUS = ['online', 'beta', 'development', 'maintenance', 'offline'] as const
+const UPDATE_TYPES = ['release', 'milestone', 'post', 'announcement'] as const
+
+/** main 仓 config.spec.ts 的产品级硬约束：URL 必须是生态子域，禁止假地址 */
+const MAIN_URL_PATTERN = /^https:\/\/[a-z0-9-]+\.digitalscopelab\.com\/?$/
+
+function parseLocalized(value: string, field: string): LocalizedText {
+  let json: unknown
+  try {
+    json = JSON.parse(value)
+  } catch {
+    throw new ValidationError(`${field} 不是合法的 LocalizedText JSON`)
+  }
+  const parsed = localizedTextSchema.safeParse(json)
+  if (!parsed.success) {
+    throw new ValidationError(`${field}: ${parsed.error.issues[0]?.message ?? '双语字段非法'}`)
+  }
+  return parsed.data
+}
+
+export const serviceInputSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .regex(/^[a-z0-9-]+$/, 'id 仅允许小写字母/数字/连字符'),
+  name: z.string().trim().min(1).max(80),
+  shortName: z.string().trim().max(40).nullish(),
+  tagline: localizedTextSchema,
+  description: localizedTextSchema,
+  url: z
+    .string()
+    .trim()
+    .regex(MAIN_URL_PATTERN, 'url 必须是 https://<sub>.digitalscopelab.com 形式的生态子域')
+    .nullish(),
+  category: z.enum(SERVICE_CATEGORIES),
+  status: z.enum(SERVICE_STATUS),
+  version: z.string().trim().max(40).nullish(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(12).nullish(),
+  highlights: z.array(localizedTextSchema).max(8).nullish(),
+  icon: z.string().trim().max(40).nullish(),
+  links: z
+    .object({
+      docs: z.string().trim().regex(MAIN_URL_PATTERN).optional(),
+      repo: z.string().trim().url().max(200).optional(),
+      changelog: z.string().trim().regex(MAIN_URL_PATTERN).optional(),
+    })
+    .nullish(),
+  since: z.string().trim().regex(/^\d{4}-\d{2}$/, "since 必须是 'YYYY-MM'").nullish(),
+  featured: z.boolean(),
+  order: z.number().int().min(0).max(999),
+})
+
+export const toolGroupInputSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .regex(/^[a-z0-9-]+$/),
+  label: localizedTextSchema,
+  description: localizedTextSchema,
+  order: z.number().int().min(0).max(999),
+})
+
+export const toolInputSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .regex(/^[a-z0-9-]+$/),
+  groupId: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(80),
+  status: z.enum(SERVICE_STATUS),
+  tagline: localizedTextSchema,
+  order: z.number().int().min(0).max(999),
+})
+
+export const updateInputSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[a-z0-9-]+$/),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date 必须是 YYYY-MM-DD'),
+  type: z.enum(UPDATE_TYPES),
+  title: localizedTextSchema,
+  summary: localizedTextSchema,
+  serviceId: z.string().trim().nullish(),
+  version: z.string().trim().max(40).nullish(),
+  url: z.string().trim().regex(MAIN_URL_PATTERN, 'url 必须是生态子域').nullish(),
+})
+
+export type ServiceInput = z.infer<typeof serviceInputSchema>
+export type ToolGroupInput = z.infer<typeof toolGroupInputSchema>
+export type ToolInput = z.infer<typeof toolInputSchema>
+export type UpdateInput = z.infer<typeof updateInputSchema>
+
+function localizedJson(value: LocalizedText): string {
+  return JSON.stringify(value)
+}
+
+/* ---------------- 内容 CRUD（工作表 = 草稿） ---------------- */
+
+export async function listServices() {
+  const main = getMainPrisma()
+  const rows = await main.mainService.findMany({ orderBy: { order: 'asc' } })
+  return rows.map((row) => ({
+    ...row,
+    // name 是品牌名（不本地化，纯字符串）；tags/links 为 JSON 列
+    tagline: parseLocalized(row.tagline, 'tagline'),
+    description: parseLocalized(row.description, 'description'),
+    tags: row.tags === null ? null : (JSON.parse(row.tags) as string[]),
+    links: row.links === null ? null : (JSON.parse(row.links) as ServiceLinks),
+    highlights:
+      row.highlights === null
+        ? null
+        : (JSON.parse(row.highlights) as LocalizedText[]).map((entry, index) =>
+            parseLocalized(JSON.stringify(entry), `highlights[${index}]`),
+          ),
+  }))
+}
+
+export async function upsertService(adminId: string, input: ServiceInput) {
+  const main = getMainPrisma()
+  await main.mainService
+    .upsert({
+      where: { id: input.id },
+      create: {
+        id: input.id,
+        name: input.name,
+        shortName: input.shortName ?? null,
+        tagline: localizedJson(input.tagline),
+        description: localizedJson(input.description),
+        url: input.url ?? null,
+        category: input.category,
+        status: input.status,
+        version: input.version ?? null,
+        tags: input.tags ? JSON.stringify(input.tags) : null,
+        highlights: input.highlights ? JSON.stringify(input.highlights) : null,
+        icon: input.icon ?? null,
+        links: input.links ? JSON.stringify(input.links) : null,
+        since: input.since ?? null,
+        featured: input.featured,
+        order: input.order,
+      },
+      update: {
+        name: input.name,
+        shortName: input.shortName ?? null,
+        tagline: localizedJson(input.tagline),
+        description: localizedJson(input.description),
+        url: input.url ?? null,
+        category: input.category,
+        status: input.status,
+        version: input.version ?? null,
+        tags: input.tags ? JSON.stringify(input.tags) : null,
+        highlights: input.highlights ? JSON.stringify(input.highlights) : null,
+        icon: input.icon ?? null,
+        links: input.links ? JSON.stringify(input.links) : null,
+        since: input.since ?? null,
+        featured: input.featured,
+        order: input.order,
+      },
+    })
+    .catch((error: unknown) => {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error as { code?: string }).code === 'P2002'
+      ) {
+        throw new ConflictError(`服务 id 已存在：${input.id}`)
+      }
+      throw error
+    })
+  await logAdminAction({
+    adminId,
+    product: 'main',
+    action: 'main.service.upsert',
+    targetType: 'main.service',
+    targetId: input.id,
+  })
+}
+
+export async function deleteService(adminId: string, id: string) {
+  const main = getMainPrisma()
+  const existing = await main.mainService.findUnique({ where: { id } })
+  if (existing === null) throw new NotFoundError('服务条目不存在')
+  const updates = await main.mainUpdate.count({ where: { serviceId: id } })
+  if (updates > 0) {
+    throw new ConflictError(`该服务仍被 ${updates} 条更新日志引用（先解除引用再删除）`)
+  }
+  await main.mainService.delete({ where: { id } })
+  await logAdminAction({
+    adminId,
+    product: 'main',
+    action: 'main.service.delete',
+    targetType: 'main.service',
+    targetId: id,
+  })
+}
+
+export async function listTools() {
+  const main = getMainPrisma()
+  const [groups, tools] = await Promise.all([
+    main.mainToolGroup.findMany({ orderBy: { order: 'asc' } }),
+    main.mainTool.findMany({ orderBy: { order: 'asc' } }),
+  ])
+  return {
+    groups: groups.map((row) => ({
+      ...row,
+      label: parseLocalized(row.label, 'label'),
+      description: parseLocalized(row.description, 'description'),
+    })),
+    tools: tools.map((row) => ({
+      ...row,
+      // name 是品牌名（纯字符串）
+      tagline: parseLocalized(row.tagline, 'tagline'),
+    })),
+  }
+}
+
+export async function upsertToolGroup(adminId: string, input: ToolGroupInput) {
+  const main = getMainPrisma()
+  await main.mainToolGroup.upsert({
+    where: { id: input.id },
+    create: {
+      id: input.id,
+      label: localizedJson(input.label),
+      description: localizedJson(input.description),
+      order: input.order,
+    },
+    update: {
+      label: localizedJson(input.label),
+      description: localizedJson(input.description),
+      order: input.order,
+    },
+  })
+  await logAdminAction({
+    adminId,
+    product: 'main',
+    action: 'main.tool-group.upsert',
+    targetType: 'main.tool-group',
+    targetId: input.id,
+  })
+}
+
+export async function upsertTool(adminId: string, input: ToolInput) {
+  const main = getMainPrisma()
+  const group = await main.mainToolGroup.findUnique({ where: { id: input.groupId } })
+  if (group === null) throw new ValidationError(`工具分组不存在：${input.groupId}`)
+  await main.mainTool.upsert({
+    where: { id: input.id },
+    create: {
+      id: input.id,
+      groupId: input.groupId,
+      name: input.name,
+      status: input.status,
+      tagline: localizedJson(input.tagline),
+      order: input.order,
+    },
+    update: {
+      groupId: input.groupId,
+      name: input.name,
+      status: input.status,
+      tagline: localizedJson(input.tagline),
+      order: input.order,
+    },
+  })
+  await logAdminAction({
+    adminId,
+    product: 'main',
+    action: 'main.tool.upsert',
+    targetType: 'main.tool',
+    targetId: input.id,
+  })
+}
+
+export async function listUpdates() {
+  const main = getMainPrisma()
+  const rows = await main.mainUpdate.findMany({ orderBy: { date: 'desc' } })
+  return rows.map((row) => ({
+    ...row,
+    title: parseLocalized(row.title, 'title'),
+    summary: parseLocalized(row.summary, 'summary'),
+  }))
+}
+
+export async function upsertUpdate(adminId: string, input: UpdateInput) {
+  const main = getMainPrisma()
+  if (input.serviceId != null) {
+    const service = await main.mainService.findUnique({ where: { id: input.serviceId } })
+    if (service === null) throw new ValidationError(`serviceId 不存在：${input.serviceId}`)
+  }
+  const data = {
+    date: input.date,
+    type: input.type,
+    title: localizedJson(input.title),
+    summary: localizedJson(input.summary),
+    serviceId: input.serviceId ?? null,
+    version: input.version ?? null,
+    url: input.url ?? null,
+  }
+  await main.mainUpdate.upsert({
+    where: { id: input.id },
+    create: { id: input.id, ...data },
+    update: data,
+  })
+  await logAdminAction({
+    adminId,
+    product: 'main',
+    action: 'main.update.upsert',
+    targetType: 'main.update',
+    targetId: input.id,
+  })
+}
+
+export async function deleteUpdate(adminId: string, id: string) {
+  const main = getMainPrisma()
+  const existing = await main.mainUpdate.findUnique({ where: { id } })
+  if (existing === null) throw new NotFoundError('更新条目不存在')
+  await main.mainUpdate.delete({ where: { id } })
+  await logAdminAction({
+    adminId,
+    product: 'main',
+    action: 'main.update.delete',
+    targetType: 'main.update',
+    targetId: id,
+  })
+}
+
+/* ---------------- 发布：校验 → 快照 → Webhook → 记录 ---------------- */
+
+export interface MainContentBundle {
+  services: Array<{
+    id: string
+    name: string
+    shortName: string | null
+    tagline: LocalizedText
+    description: LocalizedText
+    url: string | null
+    category: string
+    status: string
+    version: string | null
+    tags: string[] | null
+    highlights: LocalizedText[] | null
+    icon: string | null
+    links: ServiceLinks | null
+    since: string | null
+    featured: boolean
+    order: number
+  }>
+  toolGroups: Array<{ id: string; label: LocalizedText; description: LocalizedText; order: number }>
+  tools: Array<{
+    id: string
+    groupId: string
+    name: string
+    status: string
+    tagline: LocalizedText
+    order: number
+  }>
+  updates: Array<{
+    id: string
+    date: string
+    type: string
+    title: LocalizedText
+    summary: LocalizedText
+    serviceId: string | null
+    version: string | null
+    url: string | null
+  }>
+  publishedAt: string
+}
+
+/** 全量不变式校验（复刻 main config.spec.ts） */
+async function validateForPublish(): Promise<MainContentBundle> {
+  const [services, tools, updates] = await Promise.all([listServices(), listTools(), listUpdates()])
+  const groups = tools.groups
+
+  const issues: string[] = []
+  if (services.length === 0) issues.push('服务矩阵为空（至少需要 1 条）')
+  const featured = services.filter((service) => service.featured)
+  if (featured.length < 1 || featured.length > 3) {
+    issues.push(`featured 数量必须为 1–3，当前 ${featured.length}`)
+  }
+  for (const service of services) {
+    if (!SERVICE_CATEGORIES.includes(service.category as (typeof SERVICE_CATEGORIES)[number])) {
+      issues.push(`服务 ${service.id} category 非法：${service.category}`)
+    }
+    if (!SERVICE_STATUS.includes(service.status as (typeof SERVICE_STATUS)[number])) {
+      issues.push(`服务 ${service.id} status 非法：${service.status}`)
+    }
+    if (service.url !== null && !MAIN_URL_PATTERN.test(service.url)) {
+      issues.push(`服务 ${service.id} url 非生态子域：${service.url}`)
+    }
+  }
+  const serviceIds = new Set(services.map((service) => service.id))
+  for (const update of updates) {
+    if (update.serviceId !== null && !serviceIds.has(update.serviceId)) {
+      issues.push(`更新 ${update.id} 引用了不存在的 serviceId：${update.serviceId}`)
+    }
+  }
+  const groupIds = new Set(groups.map((group) => group.id))
+  for (const tool of tools.tools) {
+    if (!groupIds.has(tool.groupId)) {
+      issues.push(`工具 ${tool.id} 引用了不存在的分组：${tool.groupId}`)
+    }
+  }
+  if (issues.length > 0) {
+    throw new ValidationError(`发布校验失败（${issues.length} 项）：\n  - ${issues.join('\n  - ')}`)
+  }
+
+  return {
+    services: services.map((service) => ({
+      id: service.id,
+      name: service.name,
+      shortName: service.shortName,
+      tagline: service.tagline,
+      description: service.description,
+      url: service.url,
+      category: service.category,
+      status: service.status,
+      version: service.version,
+      tags: service.tags,
+      highlights: service.highlights,
+      icon: service.icon,
+      links: service.links,
+      since: service.since,
+      featured: service.featured,
+      order: service.order,
+    })),
+    toolGroups: groups.map((group) => ({
+      id: group.id,
+      label: group.label,
+      description: group.description,
+      order: group.order,
+    })),
+    tools: tools.tools.map((tool) => ({
+      id: tool.id,
+      groupId: tool.groupId,
+      name: tool.name,
+      status: tool.status,
+      tagline: tool.tagline,
+      order: tool.order,
+    })),
+    updates: updates.map((update) => ({
+      id: update.id,
+      date: update.date,
+      type: update.type,
+      title: update.title,
+      summary: update.summary,
+      serviceId: update.serviceId,
+      version: update.version,
+      url: update.url,
+    })),
+    publishedAt: new Date().toISOString(),
+  }
+}
+
+export async function publishMain(adminId: string) {
+  const main = getMainPrisma()
+  const env = getEnv()
+
+  // 1. 全量校验（失败即拒绝发布，工作草稿不受影响）
+  const bundle = await validateForPublish()
+
+  const record = await main.mainPublishRecord.create({
+    data: { status: 'PUBLISHING', trigger: 'admin.publish' },
+  })
+
+  // 2. 快照（构建期唯一读取源）
+  await main.mainPublishedSnapshot.upsert({
+    where: { id: 'published' },
+    create: { id: 'published', data: JSON.stringify(bundle) },
+    update: { data: JSON.stringify(bundle) },
+  })
+
+  // 3. Webhook（HMAC-SHA256 签名；未配置视为本地发布成功）
+  let webhookStatus = 'skipped'
+  if (env.mainPublishWebhookUrl !== null) {
+    try {
+      const payload = JSON.stringify({
+        publishedAt: bundle.publishedAt,
+        recordId: record.id,
+        services: bundle.services.length,
+        updates: bundle.updates.length,
+      })
+      const signature = createHmac('sha256', env.mainPublishWebhookSecret ?? '')
+        .update(payload)
+        .digest('hex')
+      const response = await fetch(env.mainPublishWebhookUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-DSL-Signature': `sha256=${signature}`,
+        },
+        body: payload,
+        signal: AbortSignal.timeout(10_000),
+      })
+      webhookStatus = `webhook ${response.status}`
+      if (!response.ok) {
+        await main.mainPublishRecord.update({
+          where: { id: record.id },
+          data: {
+            status: 'FAILED',
+            detail: `${webhookStatus} ${await response.text().catch(() => '')}`.slice(0, 500),
+            completedAt: new Date(),
+          },
+        })
+        throw new ConflictError(`发布 Webhook 失败（${webhookStatus}）；快照已更新但重建未触发`)
+      }
+    } catch (error) {
+      if (error instanceof ConflictError) throw error
+      await main.mainPublishRecord.update({
+        where: { id: record.id },
+        data: {
+          status: 'FAILED',
+          detail: `webhook error: ${error instanceof Error ? error.message : String(error)}`.slice(
+            0,
+            500,
+          ),
+          completedAt: new Date(),
+        },
+      })
+      throw new ConflictError('发布 Webhook 异常；快照已更新但重建未触发（见发布记录）')
+    }
+  }
+
+  await main.mainPublishRecord.update({
+    where: { id: record.id },
+    data: { status: 'PUBLISHED', detail: webhookStatus, completedAt: new Date() },
+  })
+  await logAdminAction({
+    adminId,
+    product: 'main',
+    action: 'main.publish',
+    targetType: 'main.snapshot',
+    targetId: 'published',
+    detail: { recordId: record.id, webhook: webhookStatus },
+  })
+  logger.info('main_cms_published', { recordId: record.id, webhook: webhookStatus })
+
+  return { recordId: record.id, status: 'PUBLISHED', webhook: webhookStatus, bundle }
+}
+
+export async function getPublishedBundle(): Promise<MainContentBundle | null> {
+  const main = getMainPrisma()
+  const snapshot = await main.mainPublishedSnapshot.findUnique({ where: { id: 'published' } })
+  if (snapshot === null) return null
+  return JSON.parse(snapshot.data) as MainContentBundle
+}
+
+export async function listPublishRecords(limit = 20) {
+  const main = getMainPrisma()
+  const rows = await main.mainPublishRecord.findMany({
+    orderBy: { createdAt: 'desc' },
+    take: limit,
+  })
+  return rows.map((row) => ({
+    id: row.id,
+    status: row.status,
+    trigger: row.trigger,
+    detail: row.detail,
+    createdAt: row.createdAt.toISOString(),
+    completedAt: row.completedAt?.toISOString() ?? null,
+  }))
+}
+
+export async function getMainCmsOverview() {
+  const [services, tools, updates, records, snapshot] = await Promise.all([
+    listServices(),
+    listTools(),
+    listUpdates(),
+    listPublishRecords(1),
+    getPublishedBundle(),
+  ])
+  return {
+    counts: {
+      services: services.length,
+      toolGroups: tools.groups.length,
+      tools: tools.tools.length,
+      updates: updates.length,
+    },
+    lastPublish: records[0] ?? null,
+    hasPublishedSnapshot: snapshot !== null,
+    publishedAt: snapshot?.publishedAt ?? null,
+  }
+}

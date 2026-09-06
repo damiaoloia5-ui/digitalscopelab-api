@@ -38,6 +38,7 @@ describe('parseAndValidateEnv', () => {
       NODE_ENV: 'production',
       CORS_ORIGINS: 'https://main.example.com, https://diagram.example.com',
       AUTH_PEPPER: realPepper,
+      CMS_READ_TOKEN: 'a-real-cms-read-token-0123456789',
     })
 
     expect(env.isProductionLike).toBe(true)
@@ -52,6 +53,7 @@ describe('parseAndValidateEnv', () => {
       NODE_ENV: 'staging',
       CORS_ORIGINS: 'https://staging.example.com',
       AUTH_PEPPER: realPepper,
+      CMS_READ_TOKEN: 'a-real-cms-read-token-0123456789',
       STACK_IN_LOGS: 'true',
     })
 

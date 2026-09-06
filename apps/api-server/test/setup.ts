@@ -12,3 +12,6 @@ process.env.AUTH_RATE_LIMIT_MAX = process.env.AUTH_RATE_LIMIT_MAX ?? '1000'
 // 该变量指向不可达地址时，blog-admin 测试会显式失败而非静默跳过）
 process.env.BLOG_DATABASE_URL =
   process.env.BLOG_DATABASE_URL ?? 'mysql://dsl:dsl_dev_pass@127.0.0.1:3316/dsl_blog_test'
+// Main CMS 测试库（同容器）
+process.env.MAIN_DATABASE_URL =
+  process.env.MAIN_DATABASE_URL ?? 'mysql://dsl:dsl_dev_pass@127.0.0.1:3316/dsl_main_test'

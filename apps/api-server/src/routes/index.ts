@@ -8,6 +8,7 @@ import { authRouter } from '../modules/auth/auth.routes'
 import { analyticsRouter } from '../modules/analytics/analytics.routes'
 import { adminRouter, diagramAdminRouter } from '../modules/admin/admin.routes'
 import { blogAdminRouter } from '../modules/blog/blog.routes'
+import { mainAdminRouter, mainCmsPublicRouter } from '../modules/main-cms/main.routes'
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
@@ -131,6 +132,36 @@ apiV1Router.get('/', (_req, res) => {
         path: '/api/v1/admin/blog/taxonomy(/:kind/:id)',
         summary: 'Blog CMS：分类与标签管理',
       },
+      {
+        method: 'GET',
+        path: '/api/v1/admin/main/overview',
+        summary: 'Main CMS：内容总览与发布状态（未配置 MAIN_DATABASE_URL 时 503）',
+      },
+      {
+        method: 'GET/PUT/DELETE',
+        path: '/api/v1/admin/main/services(/:id)',
+        summary: 'Main CMS：产品矩阵（双语 + 不变式校验）',
+      },
+      {
+        method: 'GET/PUT',
+        path: '/api/v1/admin/main/tools|tool-groups',
+        summary: 'Main CMS：工具矩阵与分组',
+      },
+      {
+        method: 'GET/PUT/DELETE',
+        path: '/api/v1/admin/main/updates(/:id)',
+        summary: 'Main CMS：更新日志',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/admin/main/publish',
+        summary: 'Main CMS：发布（全量校验→快照→HMAC Webhook→记录）',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/cms/main/published',
+        summary: '构建期快照读取（X-CMS-Token，main 仓 provider 消费）',
+      },
       { method: 'POST', path: '/api/v1/analytics/events', summary: '批量上报使用事件（≤20/次）' },
     ],
   })
@@ -144,4 +175,6 @@ apiV1Router.use('/diagrams', diagramsRouter)
 apiV1Router.use('/admin', adminRouter)
 apiV1Router.use('/admin/diagram', diagramAdminRouter)
 apiV1Router.use('/admin/blog', blogAdminRouter)
+apiV1Router.use('/admin/main', mainAdminRouter)
+apiV1Router.use('/cms/main', mainCmsPublicRouter)
 apiV1Router.use('/analytics', analyticsRouter)

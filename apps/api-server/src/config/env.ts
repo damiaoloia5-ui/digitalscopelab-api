@@ -42,6 +42,14 @@ export interface EnvConfig {
    * 不影响 Diagram 主服务（模块边界，ADR-022）。
    */
   blogDatabaseUrl: string | null
+  /** Main CMS MySQL 连接串（Phase 4；未配置时 503，同上） */
+  mainDatabaseUrl: string | null
+  /** Main 发布 Webhook（Publish → SSG 重建触发器）；未配置时发布跳过触发 */
+  mainPublishWebhookUrl: string | null
+  /** Webhook HMAC 签名密钥（配置 URL 时必须） */
+  mainPublishWebhookSecret: string | null
+  /** 构建期快照读取令牌（/api/v1/cms/main/published 的 X-CMS-Token） */
+  cmsReadToken: string
 }
 
 export class EnvValidationError extends Error {
@@ -92,6 +100,10 @@ const envSchema = z.object({
     .max(24 * 90)
     .default(24 * 30),
   BLOG_DATABASE_URL: z.string().optional(),
+  MAIN_DATABASE_URL: z.string().optional(),
+  MAIN_PUBLISH_WEBHOOK_URL: z.string().optional(),
+  MAIN_PUBLISH_WEBHOOK_SECRET: z.string().optional(),
+  CMS_READ_TOKEN: z.string().default('dev-cms-read-token'),
 })
 
 export function parseAndValidateEnv(raw: Record<string, string | undefined>): EnvConfig {
@@ -120,6 +132,15 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
   ) {
     issues.push('AUTH_PEPPER: staging / production 环境必须配置 16 位以上的随机胡椒值')
   }
+  if (isProductionLike && value.CMS_READ_TOKEN === 'dev-cms-read-token') {
+    issues.push('CMS_READ_TOKEN: staging / production 环境必须配置真实随机令牌')
+  }
+  if (
+    value.MAIN_PUBLISH_WEBHOOK_URL !== undefined &&
+    value.MAIN_PUBLISH_WEBHOOK_SECRET === undefined
+  ) {
+    issues.push('MAIN_PUBLISH_WEBHOOK_SECRET: 配置发布 Webhook 时必须提供签名密钥')
+  }
 
   issues.push(...validateProviderConfiguration(raw))
 
@@ -142,7 +163,16 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     authPepper: value.AUTH_PEPPER,
     sessionTtlHours: value.SESSION_TTL_HOURS,
     blogDatabaseUrl: value.BLOG_DATABASE_URL ?? null,
+    mainDatabaseUrl: value.MAIN_DATABASE_URL ?? null,
+    mainPublishWebhookUrl: value.MAIN_PUBLISH_WEBHOOK_URL?.trim() || null,
+    mainPublishWebhookSecret: value.MAIN_PUBLISH_WEBHOOK_SECRET?.trim() || null,
+    cmsReadToken: value.CMS_READ_TOKEN,
   }
+}
+
+/** 仅测试使用：修改 process.env 后重置缓存，使下一次 getEnv 重新解析 */
+export function resetEnvCacheForTest(): void {
+  cachedEnv = undefined
 }
 
 let cachedEnv: EnvConfig | undefined

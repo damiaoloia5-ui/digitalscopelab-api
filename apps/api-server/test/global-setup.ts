@@ -26,6 +26,14 @@ export function setup(): void {
     stdio: 'inherit',
     env: { ...process.env, BLOG_DATABASE_URL: blogDatabaseUrl },
   })
+
+  const mainDatabaseUrl =
+    process.env.MAIN_DATABASE_URL ?? 'mysql://dsl:dsl_dev_pass@127.0.0.1:3316/dsl_main_test'
+  execSync('npx prisma db push --skip-generate --schema prisma-main/schema.prisma', {
+    cwd: apiServerDir,
+    stdio: 'inherit',
+    env: { ...process.env, MAIN_DATABASE_URL: mainDatabaseUrl },
+  })
 }
 
 export default setup

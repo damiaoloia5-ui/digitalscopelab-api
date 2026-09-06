@@ -1,0 +1,233 @@
+import { createServer, type Server } from 'node:http'
+import request from 'supertest'
+import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+
+import { createApp } from '../src/app'
+import { resetEnvCacheForTest } from '../src/config/env'
+import { prisma } from '../src/lib/prisma'
+import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
+import { getMainPrisma } from '../src/modules/main-cms/main.client'
+import { loginAndGetCookie } from './helpers'
+
+/**
+ * Main CMS 写侧契约（Ecosystem v1 / Phase 4，ADR-022）：
+ * 双语不变式（URL 白名单/featured 1-3/外键）、发布快照、Webhook HMAC、令牌读取。
+ */
+
+const app = createApp()
+const main = getMainPrisma()
+
+/** 本地哑 Webhook 接收器：校验签名并记录收到的 payload */
+let webhookServer: Server | null = null
+let webhookPort = 0
+const received: Array<{ signature: string | undefined; payload: unknown }> = []
+
+async function startWebhookReceiver(): Promise<void> {
+  webhookServer = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk: Buffer) => {
+      body += chunk.toString()
+    })
+    req.on('end', () => {
+      const header = req.headers['x-dsl-signature']
+      received.push({
+        signature: Array.isArray(header) ? header[0] : header,
+        payload: JSON.parse(body),
+      })
+      res.statusCode = 204
+      res.end()
+    })
+  })
+  await new Promise<void>((resolve) => webhookServer?.listen(0, '127.0.0.1', resolve))
+  webhookPort = (webhookServer.address() as { port: number }).port
+}
+
+async function resetDatabase(): Promise<void> {
+  await prisma.adminActionLog.deleteMany()
+  await prisma.session.deleteMany()
+  await prisma.verificationCode.deleteMany()
+  await prisma.authIdentity.deleteMany()
+  await prisma.user.deleteMany()
+
+  await main.mainPublishRecord.deleteMany()
+  await main.mainPublishedSnapshot.deleteMany()
+  await main.mainUpdate.deleteMany()
+  await main.mainTool.deleteMany()
+  await main.mainToolGroup.deleteMany()
+  await main.mainService.deleteMany()
+}
+
+async function loginAdmin(phone: string): Promise<string> {
+  const cookie = await loginAndGetCookie(app, phone)
+  const identity = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'PHONE', identifier: phone } },
+  })
+  if (identity !== null) {
+    await prisma.user.update({ where: { id: identity.userId }, data: { role: 'ADMIN' } })
+  }
+  return cookie
+}
+
+/** 三个满足不变式的最小服务条目（featured 恰为 1） */
+function validService(id: string, featured: boolean) {
+  return {
+    id,
+    name: `Service ${id}`,
+    tagline: { zhCN: '标语', enUS: 'Tagline' },
+    description: { zhCN: '描述', enUS: 'Description' },
+    url: `https://${id}.digitalscopelab.com`,
+    category: 'product',
+    status: 'online',
+    featured,
+    order: 1,
+  }
+}
+
+beforeEach(async () => {
+  clearMockOutboxes()
+  await resetDatabase()
+  process.env.MAIN_PUBLISH_WEBHOOK_URL = ''
+  process.env.MAIN_PUBLISH_WEBHOOK_SECRET = ''
+  resetEnvCacheForTest()
+})
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => webhookServer?.close(() => resolve()))
+})
+
+describe('Main CMS 内容不变式', () => {
+  it('非法 URL（假地址）→ 400；双语缺失 → 400', async () => {
+    const cookie = await loginAdmin('13822220301')
+
+    const badUrl = await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send({ ...validService('evil', true), url: 'https://example.com/not-ours' })
+    expect(badUrl.status).toBe(400)
+
+    const badLocale = await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send({ ...validService('evil2', true), name: { zhCN: '只有中文', enUS: '' } })
+    expect(badLocale.status).toBe(400)
+  })
+
+  it('发布校验：featured 必须 1-3、更新日志外键存在', async () => {
+    const cookie = await loginAdmin('13822220302')
+
+    // 两个条目都不设 featured（0 个，越界）
+    await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send(validService('alpha', false))
+    await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send(validService('beta', false))
+
+    const badPublish = await request(app).post('/api/v1/admin/main/publish').set('Cookie', cookie)
+    expect(badPublish.status).toBe(400)
+    expect(JSON.stringify(badPublish.body)).toContain('featured')
+
+    // 引用不存在的 serviceId → 写入即被拒（外键不变式在入口执行）
+    const badUpdate = await request(app)
+      .put('/api/v1/admin/main/updates')
+      .set('Cookie', cookie)
+      .send({
+        id: 'bad-ref',
+        date: '2026-09-06',
+        type: 'release',
+        title: { zhCN: 't', enUS: 't' },
+        summary: { zhCN: 's', enUS: 's' },
+        serviceId: 'not-exist',
+      })
+    expect(badUpdate.status).toBe(400)
+
+    // 恰好 1 个 featured 后发布成功
+    await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send({ ...validService('beta', true) })
+    const good = await request(app).post('/api/v1/admin/main/publish').set('Cookie', cookie)
+    expect(good.status).toBe(200)
+  })
+})
+
+describe('Main CMS 发布链与快照读取', () => {
+  it('合法内容 → 发布成功 → 令牌读取快照；无令牌 403', async () => {
+    const cookie = await loginAdmin('13822220303')
+
+    await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send(validService('diagram', true))
+    await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send({ ...validService('blog', false), category: 'tool', status: 'beta' })
+
+    const publish = await request(app).post('/api/v1/admin/main/publish').set('Cookie', cookie)
+    expect(publish.status).toBe(200)
+    expect((publish.body.data as { status: string }).status).toBe('PUBLISHED')
+    expect((publish.body.data as { webhook: string }).webhook).toBe('skipped')
+
+    // 快照读取：令牌鉴权
+    const denied = await request(app).get('/api/v1/cms/main/published')
+    expect(denied.status).toBe(403)
+
+    const allowed = await request(app)
+      .get('/api/v1/cms/main/published')
+      .set('X-CMS-Token', process.env.CMS_READ_TOKEN ?? 'dev-cms-read-token')
+    expect(allowed.status).toBe(200)
+    const bundle = (allowed.body.data as { bundle: { services: Array<{ id: string }> } }).bundle
+    expect(bundle.services.map((service) => service.id).sort()).toEqual(['blog', 'diagram'])
+
+    // 审计 product=main
+    const logs = await request(app).get('/api/v1/admin/logs').set('Cookie', cookie)
+    const items = logs.body.data.items as Array<{ product: string; action: string }>
+    expect(items.some((item) => item.product === 'main' && item.action === 'main.publish')).toBe(
+      true,
+    )
+  })
+
+  it('Webhook：HMAC 签名送达哑接收器；失败响应 → 记录 FAILED', async () => {
+    await startWebhookReceiver()
+    process.env.MAIN_PUBLISH_WEBHOOK_URL = `http://127.0.0.1:${webhookPort}/rebuild`
+    process.env.MAIN_PUBLISH_WEBHOOK_SECRET = 'test-webhook-secret'
+    resetEnvCacheForTest()
+
+    const cookie = await loginAdmin('13822220304')
+    await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send(validService('hooked', true))
+
+    const publish = await request(app).post('/api/v1/admin/main/publish').set('Cookie', cookie)
+    expect(publish.status).toBe(200)
+    expect((publish.body.data as { webhook: string }).webhook).toContain('webhook 204')
+
+    expect(received.length).toBe(1)
+    expect(received[0]?.signature).toMatch(/^sha256=[0-9a-f]{64}$/)
+
+    // 指向必然 500 的接收器 → 发布失败并记录 FAILED
+    received.length = 0
+    const failing = createServer((_req, res) => {
+      res.statusCode = 500
+      res.end('boom')
+    })
+    await new Promise<void>((resolve) => failing.listen(0, '127.0.0.1', resolve))
+    const failingPort = (failing.address() as { port: number }).port
+    process.env.MAIN_PUBLISH_WEBHOOK_URL = `http://127.0.0.1:${failingPort}/rebuild`
+    resetEnvCacheForTest()
+
+    const failed = await request(app).post('/api/v1/admin/main/publish').set('Cookie', cookie)
+    expect(failed.status).toBe(409)
+    const records = await request(app)
+      .get('/api/v1/admin/main/publish-records')
+      .set('Cookie', cookie)
+    const list = (records.body.data as { items: Array<{ status: string }> }).items
+    expect(list.some((record) => record.status === 'FAILED')).toBe(true)
+
+    await new Promise<void>((resolve) => failing.close(() => resolve()))
+  })
+})

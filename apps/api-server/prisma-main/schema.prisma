@@ -1,0 +1,115 @@
+// DigitalScope Main CMS — 内容数据模型（Ecosystem v1 / Phase 4，ADR-022）
+//
+// ⚠️ 所有权：与 Blog 不同，Main 仓库没有数据库与后端；Main CMS 的
+// schema、迁移与写入全部由本仓库（platform）拥有。Main 仓库仅经
+// 构建期 API 快照消费（services/provider 接缝，ADR-022）。
+//
+// - 双语字段以 LocalizedText JSON（zhCN/enUS）存储，边界由 zod 校验
+//   （沿用 Diagram SQLite 的 TEXT+JSON 约定，见 ARCHITECTURE.md）；
+// - 工作表即草稿；Publish 时整体快照进 MainPublishedSnapshot，
+//   并触发 Webhook 重建（静态站永不直接读工作表）；
+// - 数据库：MySQL dsl_main（MAIN_DATABASE_URL）。
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/@prisma-main/client"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("MAIN_DATABASE_URL")
+}
+
+/// 产品矩阵条目（main src/config/services.ts 的 CMS 化）
+model MainService {
+  /// 稳定 id（对应原 config 的 id，如 diagram / blog）
+  id          String   @id
+  /// 品牌名——刻意不本地化（与 main 站类型定义一致）
+  name        String
+  shortName   String?
+  tagline     String   @db.Text
+  description String   @db.Text
+  /// 外链（必须匹配 https://<sub>.digitalscopelab.com 白名单，zod 校验）
+  url         String?
+  /// product | tool | service | project
+  category    String
+  /// online | beta | development | maintenance | offline
+  status      String
+  version     String?
+  /// JSON 数组：技术标签（行业术语，不本地化）
+  tags        String?  @db.Text
+  /// JSON 数组（LocalizedText 列表）
+  highlights  String?  @db.Text
+  icon        String?
+  /// JSON：{ docs?, repo?, changelog? }（生态子域白名单校验）
+  links       String?  @db.Text
+  /// 'YYYY-MM'
+  since       String?
+  featured    Boolean  @default(false)
+  order       Int      @default(0)
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+}
+
+/// 工具分组（main src/config/tools.ts）
+model MainToolGroup {
+  id          String   @id
+  label       String   @db.Text
+  description String   @db.Text
+  order       Int      @default(0)
+  updatedAt   DateTime @updatedAt
+  tools       MainTool[]
+}
+
+/// 工具条目（name 为品牌名，不本地化）
+model MainTool {
+  id       String   @id
+  name     String
+  groupId  String
+  status   String
+  tagline  String   @db.Text
+  order    Int      @default(0)
+  group    MainToolGroup @relation(fields: [groupId], references: [id])
+  updatedAt DateTime @updatedAt
+
+  @@index([groupId])
+}
+
+/// 更新日志（main src/config/updates.ts）
+model MainUpdate {
+  id        String   @id
+  /// YYYY-MM-DD
+  date      String
+  /// release | milestone | post | announcement
+  type      String
+  title     String   @db.Text
+  summary   String   @db.Text
+  /// 外键 → MainService.id（zod 校验存在性）
+  serviceId String?
+  version   String?
+  url       String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([date])
+}
+
+/// 已发布内容快照（单行 active；构建期按行读取整个 bundle）
+model MainPublishedSnapshot {
+  id          String   @id @default("published")
+  /// 完整内容 bundle JSON（services/tools/updates 已通过不变式校验）
+  data        String   @db.LongText
+  publishedAt DateTime @updatedAt
+}
+
+/// 发布记录（Publishing / Published / Failed）
+model MainPublishRecord {
+  id          String   @id @default(cuid())
+  status      String
+  /// 触发方式：admin.publish
+  trigger     String
+  /// webhook 响应摘要 / 失败原因
+  detail      String?  @db.Text
+  createdAt   DateTime @default(now())
+  completedAt DateTime?
+}
