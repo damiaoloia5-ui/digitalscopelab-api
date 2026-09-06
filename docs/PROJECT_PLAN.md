@@ -442,3 +442,38 @@ ER（RELATIONAL/CHEN）· UML_CLASS · UML_USE_CASE · UML_SEQUENCE · UML_ACTIV
 - Sequence 专用语义模型（不塞进自由 Graph）；公共 Save/Draft/Export/Command/Project 复用
 - 服务端按 DiagramType 白名单验证文档；Prisma Diagram.type 仍为 String 不迁移
 - 每阶段门禁全过才进下一阶段
+
+---
+
+# G 轮：v0.12.1 Final Staging Gate Fix（2026-09-06）
+
+唯一目标：修复 v0.12.0-rc.1 独立复审发现的 Staging 阻塞/高风险问题。禁止新功能/新图种。
+
+## G0 Audit Reconciliation（逐项实测，全部确认存在）
+
+| # | 审计项 | 实测 | 处置 |
+| --- | --- | --- | --- |
+| B3 | Staging/Production API 配置模型冲突 | 生产 URL 构建期写死 | G1 One Artifact + Runtime Config |
+| B4 | BODY_LIMIT 三层不一致 | .env.example=1mb / 源码 3mb / Nginx 未设 | G2 统一 3mb+3m+2MiB 链 |
+| H7 | Parallel Edge 生产层未启用 | OrthogonalEdgeLayer 无 parallelIndex | G2 共享索引（Canvas+Export 同源） |
+| H10 | restore-rehearsal 仓库路径 | createRequire(apps/api-server/...) | G2 Release 布局感知 |
+| H13 | Release 无 lockfile | semver 范围不可复现 | G4 lockfile + frozen install |
+| H16 | 主站旧状态文案 | P0/构建中/预备页/将支持 残留 | G3 真实文案（RC/Preview） |
+| H18 | Diagram 能力描述过度 | "输入…生成"未区分手绘图种 | G3 Feature Truth Matrix |
+| H20 | 日志记录 search 原文 | redact 键模式缺 search/email | G3 PII-aware + 测试 |
+| M23 | Sitemap 未覆盖新图种 | 仅旧路由 | G3 补 9 公开工具页 + 私页 noindex |
+| M26 | health-check 测错对象 | process.memoryUsage()=CLI 自身 | G3 移除误导指标 |
+| M28 | getDiagram 未反序列化 | JSON.parse 直返 | G3 deserialize 读取（不回写） |
+| M31 | Source 工件缺 env 模板 | ^\.env 排除误伤 example | G4 allowlist |
+
+## 阶段
+
+| Phase | 内容 | 状态 |
+| --- | --- | --- |
+| G0 | 审计复核 | ✅ |
+| G1 | Runtime Config / Artifact 模型 | ⬜ |
+| G2 | BODY_LIMIT / Parallel Edge / 脚本路径 / Smoke | ⬜ |
+| G3 | 隐私 / SEO / Feature Truth / Cloud Read / Health | ⬜ |
+| G4 | Release 可复现（lockfile/frozen/env 模板/staging 模板） | ⬜ |
+| G5 | 全量回归 | ⬜ |
+| G6 | 打包 0.12.1 + Dry Deployment（双配置） + tag | ⬜ |
