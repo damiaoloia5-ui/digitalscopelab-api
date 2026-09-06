@@ -471,9 +471,9 @@ ER（RELATIONAL/CHEN）· UML_CLASS · UML_USE_CASE · UML_SEQUENCE · UML_ACTIV
 | Phase | 内容 | 状态 |
 | --- | --- | --- |
 | G0 | 审计复核 | ✅ |
-| G1 | Runtime Config / Artifact 模型 | ⬜ |
-| G2 | BODY_LIMIT / Parallel Edge / 脚本路径 / Smoke | ⬜ |
-| G3 | 隐私 / SEO / Feature Truth / Cloud Read / Health | ⬜ |
-| G4 | Release 可复现（lockfile/frozen/env 模板/staging 模板） | ⬜ |
-| G5 | 全量回归 | ⬜ |
-| G6 | 打包 0.12.1 + Dry Deployment（双配置） + tag | ⬜ |
+| G1 ✅ | Runtime Config / Artifact 模型 | ⬜ |
+| G2 ✅ | BODY_LIMIT / Parallel Edge / 脚本路径 / Smoke | ⬜ |
+| G3 ✅ | 隐私 / SEO / Feature Truth / Cloud Read / Health | ⬜ |
+| G4 ✅ | Release 可复现（lockfile/frozen/env 模板/staging 模板） | ⬜ |
+| G5 ✅ | 全量回归 | ⬜ |
+| G6 ✅ | 打包 0.12.1 + Dry Deployment（双配置） + tag | ⬜ |

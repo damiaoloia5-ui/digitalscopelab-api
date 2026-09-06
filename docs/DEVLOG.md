@@ -391,3 +391,45 @@ READY FOR TENCENT CLOUD STAGING（等待用户授权连接后再执行；本轮�
 ### 判定
 
 READY FOR TENCENT CLOUD STAGING（等待授权；按指令停止于本地 RC）。
+
+## 2026-09-06 · G1–G6：Final Staging Gate Fix（v0.12.1-rc.1）
+
+### G1 Runtime Config（ADR-018，One Artifact）
+
+- public/config.js（window.__DIGITALSCOPE_CONFIG__，仅 PUBLIC 值）+ config.staging.js
+  占位符模板；resolvePublicConfig 运行时优先；三站 + analytics 同源
+- verify-release-config（Production 含生产 API/environment；Staging 模板零生产域名）
+- verify-production-build 断言对象 bundle → dist/config.js；打包含 staging 模板
+  生产域名校验；三站 Header STAGING 标识
+
+### G2 HTTP 链 / 平行边 / 脚本路径 / Smoke
+
+- BODY_LIMIT 三层统一（3mb/3m/2MiB）+ 文档；[真实缺陷] PayloadTooLargeError
+  误映射 500 → 413 类；边界集成测试 5 例
+- [真实缺陷] 生产 OrthogonalEdgeLayer/导出未传 parallelIndex → computeParallelIndexes
+  共享（屏幕=导出）；平行边测试 4 例 + 浏览器真实 UI 双连线验证（path 差 18px lane）
+- restore-rehearsal 双布局 @prisma/client 解析；health-check 移除误导 memory 指标
+- smoke-test 增强（CORS 双向/预检/超限体/静态站+运行时配置）
+
+### G3 隐私 / 真相 / SEO / Cloud Read
+
+- redactSensitive PII 键扩展 + search* → searchPresent/Length（3 集成测试：
+  手机号/邮箱/phone 键原文零落日志）
+- 主站真相（RC·即将公开测试、模块 ready、无 P0/预备页/构建中——含 dist 零命中）；
+  Diagram 首页导语区分确定性生成与手绘编辑
+- sitemap 9 工具页 + robots 三站 + canonical/noindex 注入
+- Cloud Read 统一 deserialize（v1/旧 v2/v0.11 seq 升级 + 损坏 400 + 不回写；5 测试）
+
+### G4 可复现
+
+- bundle api-server 打包时生成独立 pnpm-lock.yaml；frozen install 实测通过
+- Source 工件 env 模板 allowlist（6 个 *.example 入包，真实 .env 排除）
+- .env.staging.example（占位符，Provider disabled，3mb 对齐）
+
+### G5/G6 回归与打包
+
+- 378 测试（+17）；浏览器 E2E：runtime config 生效（production apiBaseUrl）、
+  平行边 UI 双连线可分辨、ER/时序/流程图回归、主站真相零残留
+- v0.12.1 双工件；Dry Deployment（frozen install → generate → migrate →
+  production boot health/ready → runtime config 双环境语义（staging 覆盖
+  零生产域名）→ backup → restore rehearsal → maintenance → smoke 全过）
