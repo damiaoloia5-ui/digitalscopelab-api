@@ -144,6 +144,17 @@ export async function createDiagram(
   return { ...toDiagramSummary(diagram), document: parsed }
 }
 
+/** 云端读取路径：反序列化（校验 + 旧版本迁移）。损坏数据返回明确错误而非任意 JSON。 */
+function readStoredDocument(stored: string): unknown {
+  try {
+    return deserializeDocument(stored)
+  } catch (error) {
+    throw new ValidationError(
+      `图表数据无法解析（可能已损坏或来自更高版本）：${error instanceof Error ? error.message.split('\n')[0] : '结构非法'}`,
+    )
+  }
+}
+
 export async function getDiagram(userId: string, diagramId: string): Promise<DiagramDetail> {
   const diagram = await prisma.diagram.findFirst({
     where: { id: diagramId, deletedAt: null },
@@ -152,7 +163,7 @@ export async function getDiagram(userId: string, diagramId: string): Promise<Dia
   if (diagram === null || diagram.project.deletedAt !== null || diagram.project.userId !== userId) {
     throw new NotFoundError('图表不存在')
   }
-  return { ...toDiagramSummary(diagram), document: JSON.parse(diagram.document) }
+  return { ...toDiagramSummary(diagram), document: readStoredDocument(diagram.document) }
 }
 
 export async function updateDiagram(
@@ -181,7 +192,7 @@ export async function updateDiagram(
   }
 
   const diagram = await prisma.diagram.update({ where: { id: existing.id }, data })
-  return { ...toDiagramSummary(diagram), document: JSON.parse(diagram.document) }
+  return { ...toDiagramSummary(diagram), document: readStoredDocument(diagram.document) }
 }
 
 export async function deleteDiagram(userId: string, diagramId: string): Promise<void> {
