@@ -12,7 +12,7 @@ v0.11 把时序图塞进自由 Graph（actor/participant 元素 + message 连线
 ## 决策
 
 1. semantic 判别联合新增第三分支 `{ kind: 'sequence', participants, messages,
-   activations, fragments }`：
+activations, fragments }`：
    - participant：id/kind(actor|participant)/name/stereotype
    - message：id/kind(message|return|self-message)/source/target/label/order
    - activation：participantId + [fromOrder, toOrder] 闭区间

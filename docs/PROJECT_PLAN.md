@@ -387,7 +387,6 @@ DiagramDocument ──► 自动布局 / 导出
 | DEVELOPMENT.md       | 开发流程变化时                                                        |
 | DEPLOYMENT.md        | 部署方案变化时                                                        |
 
-
 ---
 
 # C 轮：Final Pre-Staging Correction + Complete Diagram Matrix + Deployment Artifact Hardening（v0.12.0-rc.1）
@@ -396,39 +395,39 @@ DiagramDocument ──► 自动布局 / 导出
 
 ## C0 Audit Reconciliation（已完成，逐项实测验证）
 
-| 审计项 | 实测结果 | 处置 |
-| --- | --- | --- |
-| BLOCKER1 生产 API Base URL | 确认：生产构建未注入 VITE_API_BASE_URL → apiBaseUrl='' 同源请求 | C1：.env.production + verify 脚本 |
-| BLOCKER2 Release 混入 DB | 确认：dev.db/test.db/-wal/-shm 在包内 | C1：排除 + 硬审计失败 |
-| BLOCKER3 workspace:* 不可部署 | 确认：api-server/package.json 含 workspace:* 且无 workspace 包 | C1：自包含 Release 清单（workspace 包已 tsup 内联 → 剥离 workspace 依赖）|
-| Prisma 生产链 | 确认风险：prisma CLI 在 devDeps | C1：Release 清单携带 prisma 依赖 + 实测 migrate deploy |
-| Multiplicity regex | 确认：`/^(\d+\.\.\d+|\d+|\*)$/` 不接受 `1..*`/`0..*` | C2 修复+单测 |
-| Delete→Undo 位置丢失 | 确认：commands-graph revert 写 {0,0} | C2 快照含位置+单测 |
-| Import Error UI | ALREADY FIXED：shell 已渲染 importError（GraphEditorShell.vue v-if 分支）| 记录验证依据 |
-| Graph Schema 太宽 | 确认：superRefine 仅校验 kind 白名单+name | C2 按 DiagramType×Kind data schema 校验 |
-| 路由非避障 | 确认：仅 H-V 直连 | C2 避障正交路由+几何测试 |
-| Export Bounds 仅节点 | 确认 | C2 纳入连线/自环/标签/特殊形状 |
-| Provider 状态伪装 | 确认：tencent/wechat 选择时 enabled=true 但实现为 null | C2 Capability State（disabled/mock/configured/unavailable）|
-| Maintenance 入 Release | 部分：backup/restore/health 在包内，maintenance 编译入口缺失 | C1 补齐 |
-| PM2/Nginx | PM2 名称/fork/1 实例正确；Nginx 主域名 server_name 出现 3 次（HTTP+www+canonical 预期，需验证非重复定义）| C1 复查 |
+| 审计项                        | 实测结果                                                                                                  | 处置                                                                      |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| BLOCKER1 生产 API Base URL    | 确认：生产构建未注入 VITE_API_BASE_URL → apiBaseUrl='' 同源请求                                           | C1：.env.production + verify 脚本                                         |
+| BLOCKER2 Release 混入 DB      | 确认：dev.db/test.db/-wal/-shm 在包内                                                                     | C1：排除 + 硬审计失败                                                     |
+| BLOCKER3 workspace:* 不可部署 | 确认：api-server/package.json 含 workspace:* 且无 workspace 包                                            | C1：自包含 Release 清单（workspace 包已 tsup 内联 → 剥离 workspace 依赖） |
+| Prisma 生产链                 | 确认风险：prisma CLI 在 devDeps                                                                           | C1：Release 清单携带 prisma 依赖 + 实测 migrate deploy                    |
+| Multiplicity regex            | 确认：`/^(\d+\.\.\d+\|\d+\|\*)$/` 不接受 `1..*`/`0..*`                                                    | C2 修复+单测                                                              |
+| Delete→Undo 位置丢失          | 确认：commands-graph revert 写 {0,0}                                                                      | C2 快照含位置+单测                                                        |
+| Import Error UI               | ALREADY FIXED：shell 已渲染 importError（GraphEditorShell.vue v-if 分支）                                 | 记录验证依据                                                              |
+| Graph Schema 太宽             | 确认：superRefine 仅校验 kind 白名单+name                                                                 | C2 按 DiagramType×Kind data schema 校验                                   |
+| 路由非避障                    | 确认：仅 H-V 直连                                                                                         | C2 避障正交路由+几何测试                                                  |
+| Export Bounds 仅节点          | 确认                                                                                                      | C2 纳入连线/自环/标签/特殊形状                                            |
+| Provider 状态伪装             | 确认：tencent/wechat 选择时 enabled=true 但实现为 null                                                    | C2 Capability State（disabled/mock/configured/unavailable）               |
+| Maintenance 入 Release        | 部分：backup/restore/health 在包内，maintenance 编译入口缺失                                              | C1 补齐                                                                   |
+| PM2/Nginx                     | PM2 名称/fork/1 实例正确；Nginx 主域名 server_name 出现 3 次（HTTP+www+canonical 预期，需验证非重复定义） | C1 复查                                                                   |
 
 ## 阶段
 
-| Phase | 内容 | 依赖 | 状态 |
-| --- | --- | --- | --- |
-| C0 | 审计复核（上表） | — | ✅ |
-| C1 | 生产构建配置 + Release 工件修正（.env.production / verify:production-build / 打包硬审计 / 自包含 API 制品 / maintenance 入包 / Prisma 链 / Nginx/PM2/部署文档单一真相） | C0 | ⬜ |
-| C2 | 平台加固（Undo 位置 / 多重性 regex / 类型化 Schema Registry / 避障路由 / Export Bounds / Provider State / 统一埋点 diagram_opened·saved·exported） | C1 | ⬜ |
-| C3 | 时序图补完：专用语义模型（participants/messages/activations/fragments）+ alt/opt/loop + v0.11 graph 数据迁移 + DSL/编辑/导出 | C2 | ⬜ |
-| C4 | UML 用例图（Actor/UseCase/Boundary + association/include/extend/generalization + 边界自动包裹布局） | C2 | ⬜ |
-| C5 | UML 活动图（初始/动作/决策/合并/分叉/汇合/终止 + guard + 泳道） | C2 | ⬜ |
-| C6 | DFD（Yourdon/DeMarco 单标准，ADR 记录 + level 元数据 + 直连校验） | C2 | ⬜ |
-| C7 | 功能结构图（层级模型 parentId + 环预防 + 树布局 TB/LR） | C2 | ⬜ |
-| C8 | 架构图（15+ 预置组件类型 + 自定义组件 + Group/Layer 参与布局 + 协议标签） | C2 | ⬜ |
-| C9 | 统一 UX：落地页 10 图种分组 / 路由 / 项目徽章全覆盖 / Admin 类型筛选 / 示例模板 | C3-C8 | ⬜ |
-| C10 | 文档与 Feature Truth：README/CHANGELOG/DEPLOYMENT 单一真相/RUNBOOK/API/ARCHITECTURE/DATABASE 同步 | C9 | ✅ |
-| C11 | 全量本地回归：clean install / fresh DB / production-like / 每图种 E2E / 视觉验收 / 规模夹具 / 安全回归 | C10 | ✅ |
-| C12 | 最终 RC：版本 0.12.0 / 双工件 / Dry Deployment 演练 / tag v0.12.0-rc.1 | C11 | ⬜ |
+| Phase | 内容                                                                                                                                                                    | 依赖  | 状态 |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ---- |
+| C0    | 审计复核（上表）                                                                                                                                                        | —     | ✅   |
+| C1    | 生产构建配置 + Release 工件修正（.env.production / verify:production-build / 打包硬审计 / 自包含 API 制品 / maintenance 入包 / Prisma 链 / Nginx/PM2/部署文档单一真相） | C0    | ⬜   |
+| C2    | 平台加固（Undo 位置 / 多重性 regex / 类型化 Schema Registry / 避障路由 / Export Bounds / Provider State / 统一埋点 diagram_opened·saved·exported）                      | C1    | ⬜   |
+| C3    | 时序图补完：专用语义模型（participants/messages/activations/fragments）+ alt/opt/loop + v0.11 graph 数据迁移 + DSL/编辑/导出                                            | C2    | ⬜   |
+| C4    | UML 用例图（Actor/UseCase/Boundary + association/include/extend/generalization + 边界自动包裹布局）                                                                     | C2    | ⬜   |
+| C5    | UML 活动图（初始/动作/决策/合并/分叉/汇合/终止 + guard + 泳道）                                                                                                         | C2    | ⬜   |
+| C6    | DFD（Yourdon/DeMarco 单标准，ADR 记录 + level 元数据 + 直连校验）                                                                                                       | C2    | ⬜   |
+| C7    | 功能结构图（层级模型 parentId + 环预防 + 树布局 TB/LR）                                                                                                                 | C2    | ⬜   |
+| C8    | 架构图（15+ 预置组件类型 + 自定义组件 + Group/Layer 参与布局 + 协议标签）                                                                                               | C2    | ⬜   |
+| C9    | 统一 UX：落地页 10 图种分组 / 路由 / 项目徽章全覆盖 / Admin 类型筛选 / 示例模板                                                                                         | C3-C8 | ⬜   |
+| C10   | 文档与 Feature Truth：README/CHANGELOG/DEPLOYMENT 单一真相/RUNBOOK/API/ARCHITECTURE/DATABASE 同步                                                                       | C9    | ✅   |
+| C11   | 全量本地回归：clean install / fresh DB / production-like / 每图种 E2E / 视觉验收 / 规模夹具 / 安全回归                                                                  | C10   | ✅   |
+| C12   | 最终 RC：版本 0.12.0 / 双工件 / Dry Deployment 演练 / tag v0.12.0-rc.1                                                                                                  | C11   | ⬜   |
 
 ## 冻结范围（最终首发矩阵，9 类）
 
@@ -451,29 +450,29 @@ ER（RELATIONAL/CHEN）· UML_CLASS · UML_USE_CASE · UML_SEQUENCE · UML_ACTIV
 
 ## G0 Audit Reconciliation（逐项实测，全部确认存在）
 
-| # | 审计项 | 实测 | 处置 |
-| --- | --- | --- | --- |
-| B3 | Staging/Production API 配置模型冲突 | 生产 URL 构建期写死 | G1 One Artifact + Runtime Config |
-| B4 | BODY_LIMIT 三层不一致 | .env.example=1mb / 源码 3mb / Nginx 未设 | G2 统一 3mb+3m+2MiB 链 |
-| H7 | Parallel Edge 生产层未启用 | OrthogonalEdgeLayer 无 parallelIndex | G2 共享索引（Canvas+Export 同源） |
-| H10 | restore-rehearsal 仓库路径 | createRequire(apps/api-server/...) | G2 Release 布局感知 |
-| H13 | Release 无 lockfile | semver 范围不可复现 | G4 lockfile + frozen install |
-| H16 | 主站旧状态文案 | P0/构建中/预备页/将支持 残留 | G3 真实文案（RC/Preview） |
-| H18 | Diagram 能力描述过度 | "输入…生成"未区分手绘图种 | G3 Feature Truth Matrix |
-| H20 | 日志记录 search 原文 | redact 键模式缺 search/email | G3 PII-aware + 测试 |
-| M23 | Sitemap 未覆盖新图种 | 仅旧路由 | G3 补 9 公开工具页 + 私页 noindex |
-| M26 | health-check 测错对象 | process.memoryUsage()=CLI 自身 | G3 移除误导指标 |
-| M28 | getDiagram 未反序列化 | JSON.parse 直返 | G3 deserialize 读取（不回写） |
-| M31 | Source 工件缺 env 模板 | ^\.env 排除误伤 example | G4 allowlist |
+| #   | 审计项                              | 实测                                     | 处置                              |
+| --- | ----------------------------------- | ---------------------------------------- | --------------------------------- |
+| B3  | Staging/Production API 配置模型冲突 | 生产 URL 构建期写死                      | G1 One Artifact + Runtime Config  |
+| B4  | BODY_LIMIT 三层不一致               | .env.example=1mb / 源码 3mb / Nginx 未设 | G2 统一 3mb+3m+2MiB 链            |
+| H7  | Parallel Edge 生产层未启用          | OrthogonalEdgeLayer 无 parallelIndex     | G2 共享索引（Canvas+Export 同源） |
+| H10 | restore-rehearsal 仓库路径          | createRequire(apps/api-server/...)       | G2 Release 布局感知               |
+| H13 | Release 无 lockfile                 | semver 范围不可复现                      | G4 lockfile + frozen install      |
+| H16 | 主站旧状态文案                      | P0/构建中/预备页/将支持 残留             | G3 真实文案（RC/Preview）         |
+| H18 | Diagram 能力描述过度                | "输入…生成"未区分手绘图种                | G3 Feature Truth Matrix           |
+| H20 | 日志记录 search 原文                | redact 键模式缺 search/email             | G3 PII-aware + 测试               |
+| M23 | Sitemap 未覆盖新图种                | 仅旧路由                                 | G3 补 9 公开工具页 + 私页 noindex |
+| M26 | health-check 测错对象               | process.memoryUsage()=CLI 自身           | G3 移除误导指标                   |
+| M28 | getDiagram 未反序列化               | JSON.parse 直返                          | G3 deserialize 读取（不回写）     |
+| M31 | Source 工件缺 env 模板              | ^\.env 排除误伤 example                  | G4 allowlist                      |
 
 ## 阶段
 
-| Phase | 内容 | 状态 |
-| --- | --- | --- |
-| G0 | 审计复核 | ✅ |
-| G1 ✅ | Runtime Config / Artifact 模型 | ⬜ |
-| G2 ✅ | BODY_LIMIT / Parallel Edge / 脚本路径 / Smoke | ⬜ |
-| G3 ✅ | 隐私 / SEO / Feature Truth / Cloud Read / Health | ⬜ |
-| G4 ✅ | Release 可复现（lockfile/frozen/env 模板/staging 模板） | ⬜ |
-| G5 ✅ | 全量回归 | ⬜ |
-| G6 ✅ | 打包 0.12.1 + Dry Deployment（双配置） + tag | ⬜ |
+| Phase | 内容                                                    | 状态 |
+| ----- | ------------------------------------------------------- | ---- |
+| G0    | 审计复核                                                | ✅   |
+| G1 ✅ | Runtime Config / Artifact 模型                          | ⬜   |
+| G2 ✅ | BODY_LIMIT / Parallel Edge / 脚本路径 / Smoke           | ⬜   |
+| G3 ✅ | 隐私 / SEO / Feature Truth / Cloud Read / Health        | ⬜   |
+| G4 ✅ | Release 可复现（lockfile/frozen/env 模板/staging 模板） | ⬜   |
+| G5 ✅ | 全量回归                                                | ⬜   |
+| G6 ✅ | 打包 0.12.1 + Dry Deployment（双配置） + tag            | ⬜   |

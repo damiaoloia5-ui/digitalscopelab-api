@@ -11,7 +11,7 @@
 | 安全响应头   | Helmet 默认策略（X-Content-Type-Options、X-Frame-Options 等），并禁用 `x-powered-by` |
 | CORS 白名单  | 仅 `CORS_ORIGINS` 显式声明的来源；staging / production 未配置即拒绝启动；禁止通配符  |
 | 全局限流     | express-rate-limit，`Retry-After` + 统一 429 结构；阈值环境变量可调                  |
-| 请求体限制   | 仅 JSON、默认 3mb（`BODY_LIMIT`；Nginx 3m ≥ Express 3mb ≥ 业务文档 2MiB）                                                    |
+| 请求体限制   | 仅 JSON、默认 3mb（`BODY_LIMIT`；Nginx 3m ≥ Express 3mb ≥ 业务文档 2MiB）            |
 | 输入校验框架 | zod + `validate` 中间件（body/query/params 声明式校验，字段级错误）                  |
 | 请求 ID      | 服务端生成或复用合法客户端 ID，日志全链路可追踪                                      |
 | 反向代理     | `TRUST_PROXY=true` 时正确解析 `X-Forwarded-*`（限流按真实 IP）                       |

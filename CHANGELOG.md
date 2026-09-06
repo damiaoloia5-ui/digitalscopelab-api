@@ -39,7 +39,7 @@
   脚本），解压后 `pnpm install --prod` 即可运行
 - **[BUG] 删除→撤销位置丢失**：快照包含位置（移动→删除→撤销回到移动后位置，
   而非 0,0）
-- **[BUG] 多重性校验**：接受 1..*/0..*（原 regex 拒绝开区间）
+- **[BUG] 多重性校验**：接受 1.._/0.._（原 regex 拒绝开区间）
 - **[BUG] Graph Schema 过宽**：按 DiagramType 的 element/connection data schema
   收紧（跨图种 data 互不接受；import/cloud/server 共闸）
 - **[BUG] 导出裁切**：取景纳入连线折线/自环/标签

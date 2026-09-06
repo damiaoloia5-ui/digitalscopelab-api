@@ -5,17 +5,17 @@
 
 ## 当前能力（v0.12 真实功能）
 
-| 分组 | 图种 | 入口 |
-| --- | --- | --- |
-| 数据库设计 | SQL → ER 图（鸦脚关系型 + 陈氏双表示法切换） | `/sql-to-er-diagram` |
-| UML 建模 | Java → UML 类图（确定性解析） | `/diagram/uml-class` |
-| UML 建模 | UML 用例图（手绘编辑器） | `/diagram/uml-use-case` |
-| UML 建模 | 交互脚本 → UML 时序图（激活条 + alt/opt/loop 片段） | `/diagram/uml-sequence` |
-| UML 建模 | UML 活动图（泳道 + 守卫） | `/diagram/uml-activity` |
-| 软件设计 | 流程脚本 → 流程图 | `/diagram/flowchart` |
-| 软件设计 | 数据流图 DFD（Yourdon/DeMarco） | `/diagram/dfd` |
-| 软件设计 | 架构图（20 预置组件 + 分组/分层 + 协议） | `/diagram/architecture` |
-| 软件设计 | 功能结构图（层级树，环预防） | `/diagram/functional-module` |
+| 分组       | 图种                                                | 入口                         |
+| ---------- | --------------------------------------------------- | ---------------------------- |
+| 数据库设计 | SQL → ER 图（鸦脚关系型 + 陈氏双表示法切换）        | `/sql-to-er-diagram`         |
+| UML 建模   | Java → UML 类图（确定性解析）                       | `/diagram/uml-class`         |
+| UML 建模   | UML 用例图（手绘编辑器）                            | `/diagram/uml-use-case`      |
+| UML 建模   | 交互脚本 → UML 时序图（激活条 + alt/opt/loop 片段） | `/diagram/uml-sequence`      |
+| UML 建模   | UML 活动图（泳道 + 守卫）                           | `/diagram/uml-activity`      |
+| 软件设计   | 流程脚本 → 流程图                                   | `/diagram/flowchart`         |
+| 软件设计   | 数据流图 DFD（Yourdon/DeMarco）                     | `/diagram/dfd`               |
+| 软件设计   | 架构图（20 预置组件 + 分组/分层 + 协议）            | `/diagram/architecture`      |
+| 软件设计   | 功能结构图（层级树，环预防）                        | `/diagram/functional-module` |
 
 全部图种共享统一编辑平台：避障正交路由、自动布局、三级校验（错误/警告/信息）、
 撤销/重做、按图种隔离的本地草稿、登录后云端保存与重开、SVG/PNG/JSON 导出
@@ -54,12 +54,12 @@ pnpm db:push                      # 创建本地 SQLite 数据库
 pnpm dev                          # 并行启动全部服务
 ```
 
-| 服务     | 命令               | 地址                    |
-| -------- | ------------------ | ----------------------- |
-| 主站     | `pnpm dev:main`    | http://localhost:5173   |
-| Diagram  | `pnpm dev:diagram` | http://localhost:5174   |
-| 管理后台 | `pnpm dev:admin`   | http://localhost:5175   |
-| API      | `pnpm dev:api`     | http://localhost:3000   |
+| 服务     | 命令               | 地址                  |
+| -------- | ------------------ | --------------------- |
+| 主站     | `pnpm dev:main`    | http://localhost:5173 |
+| Diagram  | `pnpm dev:diagram` | http://localhost:5174 |
+| 管理后台 | `pnpm dev:admin`   | http://localhost:5175 |
+| API      | `pnpm dev:api`     | http://localhost:3000 |
 
 ## 常用命令
 

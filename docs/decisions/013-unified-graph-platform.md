@@ -11,7 +11,7 @@ v0.10 的 DiagramDocument v2 只承载 ER（semantic.entities/relations）。F �
 ## 决策
 
 1. **semantic 判别联合**：`semantic = { kind: 'er', entities, relations, ... } |
-   { kind: 'graph', elements, connections }`；`type ∈ ER | UML_CLASS | UML_SEQUENCE | FLOWCHART`。
+{ kind: 'graph', elements, connections }`；`type ∈ ER | UML_CLASS | UML_SEQUENCE | FLOWCHART`。
    旧 v2 ER 文档（无 kind）在解析层自动注入 `kind:'er'`（z.preprocess），用户草稿/云端数据零迁移。
 2. **通用图形模型**：GraphElement `{ id, kind, data }`、GraphConnection
    `{ id, kind, sourceElementId, targetElementId, data }`；元素/连线 kind 白名单按图种注册
@@ -22,7 +22,7 @@ v0.10 的 DiagramDocument v2 只承载 ER（semantic.entities/relations）。F �
    增删元素（级联连线）/浅合并 data/增删连线/设置为图种命令（commands-graph），全部可撤销。
 5. **编辑器平台共享**（diagram-web）：graph-editor store 工厂（每图种独立 Pinia id，草稿键
    `workbench-graph-<type>` 隔离）+ GraphCanvas（交互骨架）+ GraphInspector（字段规格驱动）
-   + GraphEditorShell（页面骨架）；图种只注册：调色板/检查器规格/渲染器视图/布局引擎/解析器。
+   - GraphEditorShell（页面骨架）；图种只注册：调色板/检查器规格/渲染器视图/布局引擎/解析器。
 6. **渲染器按图种**：类图三隔间盒+UML 箭头标记、时序参与者+生命线+order 排布、流程图符号形状。
    表现属性全部内联（非 class 样式），导出克隆画布 SVG 即 WYSIWYG（剔除 .export-hide 交互装饰）。
 7. **布局统一接口**：computeGraphLayout 按图种分派——类图/流程图 ELK 分层（类图继承边反向，

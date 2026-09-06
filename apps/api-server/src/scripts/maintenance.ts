@@ -1,4 +1,3 @@
-
 import { z } from 'zod'
 
 import { prisma } from '../lib/prisma'
@@ -270,7 +269,6 @@ async function main(): Promise<void> {
   // eslint-disable-next-line no-console
   console.log(JSON.stringify({ mode: 'execute', planned: plan, deleted: executed }, null, 2))
 }
-
 
 // CLI 入口独立文件（maintenance-cli.ts）：本模块被 tsup 打包进 dist/index.js
 // （applySqlitePragmas 共享），任何 auto-run 守卫都会在服务启动时误执行维护。

@@ -21,8 +21,8 @@ API 域名，Staging 前端会继续请求生产 API（不可接受）。
    - `config.js`：Production 值（工件默认即生产形态）；
    - `config.staging.js`：Staging 模板（`<STAGING_API_ORIGIN>` 等占位符，
      environment: 'staging'）。
-   Staging 部署 = 用替换后的 staging 配置覆盖 config.js（服务器侧一步 cp/sed）；
-   Promote 生产 = 保持 config.js 原样。字节级同一静态工件。
+     Staging 部署 = 用替换后的 staging 配置覆盖 config.js（服务器侧一步 cp/sed）；
+     Promote 生产 = 保持 config.js 原样。字节级同一静态工件。
 4. 自动校验：`verify-release-config.mjs`——Production 配置必须含生产 API 且
    environment=production；Staging 模板不得引用任何生产域名且 environment=staging。
    `verify-production-build` 的生产 API 断言对象从 bundle 改为 dist/config.js。
