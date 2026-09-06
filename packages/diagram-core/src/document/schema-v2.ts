@@ -2,12 +2,15 @@ import { z } from 'zod'
 
 import { DIAGRAM_TYPES, connectionDataSchemaFor, elementDataSchemaFor } from './graph'
 import {
+  migrateGraphToSequence,
+  sequenceSemanticSchema,
+  validateSequenceSemantic,
+} from './sequence'
+import {
   CLASS_CONNECTION_KIND_SET,
   CLASS_ELEMENT_KIND_SET,
   FLOWCHART_CONNECTION_KIND_SET,
   FLOWCHART_ELEMENT_KIND_SET,
-  SEQUENCE_CONNECTION_KIND_SET,
-  SEQUENCE_ELEMENT_KIND_SET,
 } from './graph-schema'
 import type { DiagramDocumentV2, ErDocumentV2 } from './semantics'
 import type { DiagramDocumentLegacy as DiagramDocumentV1 } from './types'
@@ -96,6 +99,7 @@ const documentV2BaseSchema = z
         elements: z.array(graphElementSchema),
         connections: z.array(graphConnectionSchema),
       }),
+      sequenceSemanticSchema,
     ]),
     views: z.object({
       relational: notationViewSchema,
@@ -120,6 +124,21 @@ const documentV2BaseSchema = z
     }),
   })
   .superRefine((value, ctx) => {
+    if (value.type === 'UML_SEQUENCE') {
+      if (value.semantic.kind === 'sequence') {
+        // 仅 error 级阻断校验（warning/info 留给编辑器提示层，不拒绝文档）
+        for (const issue of validateSequenceSemantic(value.semantic)
+          .filter((item) => item.severity === 'error')
+          .slice(0, 10)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['semantic'],
+            message: `[${issue.severity}] ${issue.message}`,
+          })
+        }
+      }
+      return
+    }
     if (value.type !== 'ER') {
       validateGraphSemanticInContext(value.type, value.semantic, ctx)
       return
@@ -199,11 +218,18 @@ const documentV2BaseSchema = z
 function normalizeLegacyV2Semantic(raw: unknown): unknown {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return raw
   const record = raw as Record<string, unknown>
-  if (record.type !== 'ER') return raw
   const semantic = record.semantic
   if (semantic === null || typeof semantic !== 'object' || Array.isArray(semantic)) return raw
-  if ('kind' in semantic) return raw
-  return { ...record, semantic: { kind: 'er', ...semantic } }
+
+  if (record.type === 'ER' && !('kind' in semantic)) {
+    return { ...record, semantic: { kind: 'er', ...semantic } }
+  }
+  // v0.11 的 UML_SEQUENCE 使用自由 graph 语义 → 升级为专用 sequence 语义（C3）
+  if (record.type === 'UML_SEQUENCE' && (semantic as { kind?: unknown }).kind === 'graph') {
+    const graph = semantic as unknown as Parameters<typeof migrateGraphToSequence>[0]
+    return { ...record, semantic: migrateGraphToSequence(graph) }
+  }
+  return raw
 }
 
 export const documentV2Schema = z.preprocess(normalizeLegacyV2Semantic, documentV2BaseSchema)
@@ -212,7 +238,7 @@ export type DocumentV2Input = z.infer<typeof documentV2Schema>
 
 /** 图种分支校验：kind 白名单 + 元素/连线 id 唯一 + 引用存在 */
 function validateGraphSemanticInContext(
-  diagramType: 'UML_CLASS' | 'UML_SEQUENCE' | 'FLOWCHART',
+  diagramType: 'UML_CLASS' | 'FLOWCHART',
   semanticRaw: unknown,
   ctx: z.RefinementCtx,
 ): void {
@@ -237,18 +263,9 @@ function validateGraphSemanticInContext(
     return
   }
 
-  const kindSet =
-    diagramType === 'UML_CLASS'
-      ? CLASS_ELEMENT_KIND_SET
-      : diagramType === 'UML_SEQUENCE'
-        ? SEQUENCE_ELEMENT_KIND_SET
-        : FLOWCHART_ELEMENT_KIND_SET
+  const kindSet = diagramType === 'UML_CLASS' ? CLASS_ELEMENT_KIND_SET : FLOWCHART_ELEMENT_KIND_SET
   const connectionKindSet =
-    diagramType === 'UML_CLASS'
-      ? CLASS_CONNECTION_KIND_SET
-      : diagramType === 'UML_SEQUENCE'
-        ? SEQUENCE_CONNECTION_KIND_SET
-        : FLOWCHART_CONNECTION_KIND_SET
+    diagramType === 'UML_CLASS' ? CLASS_CONNECTION_KIND_SET : FLOWCHART_CONNECTION_KIND_SET
 
   const elementIds = new Set<string>()
   semantic.elements?.forEach((element, index) => {

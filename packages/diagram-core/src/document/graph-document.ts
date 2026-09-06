@@ -1,6 +1,7 @@
 import type { GraphDiagramType, GraphElement } from './graph'
 import { newGraphConnection, newGraphElement } from './graph'
-import type { GraphDocumentV2 } from './semantics'
+import { sampleSequenceSemantic } from './sequence'
+import type { GraphDocumentV2, SequenceDocumentV2 } from './semantics'
 
 /**
  * 图形图种文档工厂与示例（F1 / ADR-013）。
@@ -11,7 +12,6 @@ import type { GraphDocumentV2 } from './semantics'
 
 const TYPE_DEFAULTS: Record<GraphDiagramType, { name: string; direction: 'LR' | 'TB' }> = {
   UML_CLASS: { name: '未命名类图', direction: 'TB' },
-  UML_SEQUENCE: { name: '未命名时序图', direction: 'LR' },
   FLOWCHART: { name: '未命名流程图', direction: 'TB' },
 }
 
@@ -157,27 +157,11 @@ export function sampleClassDocument(): GraphDocumentV2 {
   }
 }
 
-/** 时序图示例：用户登录交互（参与者 + 4 条消息按 order 排列） */
-export function sampleSequenceDocument(): GraphDocumentV2 {
-  const elements: GraphElement[] = [
-    newGraphElement('actor', { name: '用户' }, 'user'),
-    newGraphElement('participant', { name: '登录页' }, 'page'),
-    newGraphElement('participant', { name: '认证服务' }, 'auth'),
-    newGraphElement('participant', { name: '用户库' }, 'db'),
-  ]
-  return {
-    ...createGraphDocument('UML_SEQUENCE', { name: '用户登录时序示例' }),
-    semantic: {
-      kind: 'graph',
-      elements,
-      connections: [
-        newGraphConnection('message', 'user', 'page', { label: '输入账号密码', order: 0 }, 'msg-1'),
-        newGraphConnection('message', 'page', 'auth', { label: '校验凭据', order: 1 }, 'msg-2'),
-        newGraphConnection('message', 'auth', 'db', { label: '查询用户', order: 2 }, 'msg-3'),
-        newGraphConnection('return', 'auth', 'page', { label: '签发会话', order: 3 }, 'msg-4'),
-      ],
-    },
-  }
+/** 时序图示例（C3 专用语义：参与者/消息/激活条/opt 片段） */
+/** 时序示例（C3 专用语义；settings 与 graph 平台基座一致，时序布局不读 direction） */
+export function sampleSequenceDocument(): SequenceDocumentV2 {
+  const base = createGraphDocument('FLOWCHART', { name: '用户登录时序示例' })
+  return { ...base, type: 'UML_SEQUENCE' as const, semantic: sampleSequenceSemantic() }
 }
 
 /** 流程图示例：内容发布流程（开始/输入/决策/过程/结束） */

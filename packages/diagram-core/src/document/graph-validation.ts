@@ -25,9 +25,7 @@ export function validateGraphDiagram(input: GraphValidationInput): GraphIssue[] 
   switch (input.diagramType) {
     case 'UML_CLASS':
       return validateClass(input.semantic)
-    case 'UML_SEQUENCE':
-      return validateSequence(input.semantic)
-    case 'FLOWCHART':
+    default:
       return validateFlowchart(input.semantic)
   }
 }
@@ -94,41 +92,6 @@ function validateClass(semantic: GraphSemanticModel): GraphIssue[] {
         })
       }
     }
-  }
-
-  return issues
-}
-
-function validateSequence(semantic: GraphSemanticModel): GraphIssue[] {
-  const issues: GraphIssue[] = []
-  const ids = new Set(semantic.elements.map((element) => element.id))
-  const orders = semantic.connections.map((connection) => connection.data.order)
-
-  for (const connection of semantic.connections) {
-    if (!ids.has(connection.sourceElementId) || !ids.has(connection.targetElementId)) {
-      issues.push({
-        severity: 'error',
-        message: `消息 ${connection.id} 引用了不存在的参与者`,
-        connectionId: connection.id,
-      })
-    }
-    const label = connection.data.label
-    if (typeof label !== 'string' || label.length === 0) {
-      issues.push({
-        severity: 'warning',
-        message: `消息 ${connection.id} 缺少描述文本`,
-        connectionId: connection.id,
-      })
-    }
-  }
-
-  const sorted = [...orders].sort((a, b) => Number(a) - Number(b))
-  const gaps: number[] = []
-  for (let index = 0; index < sorted.length; index += 1) {
-    if (Number(sorted[index]) !== index) gaps.push(index)
-  }
-  if (gaps.length > 0) {
-    issues.push({ severity: 'info', message: '消息序号存在空洞（布局将自动紧凑排列）' })
   }
 
   return issues

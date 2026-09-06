@@ -30,11 +30,11 @@ import type { DiagramDocumentV2 } from './semantics'
 
 describe('createGraphDocument 工厂', () => {
   it('每种图种生成可解析的空文档（默认方向/命名）', () => {
-    for (const type of ['UML_CLASS', 'UML_SEQUENCE', 'FLOWCHART'] as const) {
+    for (const type of ['UML_CLASS', 'FLOWCHART'] as const) {
       const document = createGraphDocument(type)
       expect(document.type).toBe(type)
       expect(document.semantic).toEqual({ kind: 'graph', elements: [], connections: [] })
-      expect(document.settings.direction).toBe(type === 'UML_SEQUENCE' ? 'LR' : 'TB')
+      expect(document.settings.direction).toBe('TB')
       expect(() => parseDocumentV2(document)).not.toThrow()
       expect(isGraphDocument(document)).toBe(true)
     }
@@ -47,23 +47,18 @@ describe('createGraphDocument 工厂', () => {
 
 describe('schema 图形分支校验', () => {
   it('示例文档全部通过 schema 与领域验证', () => {
-    for (const document of [
-      sampleClassDocument(),
-      sampleSequenceDocument(),
-      sampleFlowchartDocument(),
-    ]) {
+    // graph 语义示例：类图 + 流程图
+    for (const document of [sampleClassDocument(), sampleFlowchartDocument()]) {
       expect(() => parseDocumentV2(document)).not.toThrow()
-      expect(
-        validateGraphDiagram({ diagramType: document.type, semantic: graphSemanticOf(document) }),
-      ).toEqual(expect.arrayContaining([]))
       const issues = validateGraphDiagram({
         diagramType: document.type,
         semantic: graphSemanticOf(document),
       })
       expect(issues.filter((issue) => issue.severity === 'error')).toHaveLength(0)
     }
+    // 时序示例（C3 专用语义）经 schema 校验（sequence 领域校验见 sequence.test.ts）
+    expect(() => parseDocumentV2(sampleSequenceDocument())).not.toThrow()
   })
-
   it('kind 白名单：类图里放时序图元素被拒绝', () => {
     const document = sampleClassDocument()
     const broken = {
@@ -249,27 +244,26 @@ describe('图形命令栈', () => {
   })
 
   it('删除/更新连线命令往返一致', () => {
-    const document = sampleSequenceDocument()
+    const document = sampleFlowchartDocument()
     const stack = createCommandStack()
 
     const relabeled = stack.execute(
-      updateGraphConnectionDataCommand('msg-2', { label: 'POST /login' }),
+      updateGraphConnectionDataCommand('flow-2', { label: '提交并等待' }),
       document,
     )
-    expect(graphSemanticOf(relabeled).connections.find((c) => c.id === 'msg-2')?.data.label).toBe(
-      'POST /login',
+    expect(graphSemanticOf(relabeled).connections.find((c) => c.id === 'flow-2')?.data.label).toBe(
+      '提交并等待',
     )
     const undoLabel = stack.undo(relabeled)
-    expect(graphSemanticOf(undoLabel).connections.find((c) => c.id === 'msg-2')?.data.label).toBe(
-      '校验凭据',
-    )
+    expect(
+      graphSemanticOf(undoLabel).connections.find((c) => c.id === 'flow-2')?.data.label,
+    ).toBeUndefined()
 
-    const removed = stack.execute(removeGraphConnectionCommand('msg-3'), undoLabel)
-    expect(graphSemanticOf(removed).connections).toHaveLength(3)
+    const removed = stack.execute(removeGraphConnectionCommand('flow-3'), undoLabel)
+    expect(graphSemanticOf(removed).connections).toHaveLength(6)
     const restored = stack.undo(removed)
-    expect(graphSemanticOf(restored).connections).toHaveLength(4)
+    expect(graphSemanticOf(restored).connections).toHaveLength(7)
   })
-
   it('设置命令（方向/吸附）往返', () => {
     const document = sampleClassDocument()
     const stack = createCommandStack()

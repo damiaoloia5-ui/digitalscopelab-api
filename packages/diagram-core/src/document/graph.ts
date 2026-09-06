@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import type { SequenceSemanticModel } from './sequence'
 import type { DiagramDocumentV2, ErSemanticModel } from './semantics'
 
 /**
@@ -14,8 +15,8 @@ import type { DiagramDocumentV2, ErSemanticModel } from './semantics'
 export const DIAGRAM_TYPES = ['ER', 'UML_CLASS', 'UML_SEQUENCE', 'FLOWCHART'] as const
 export type DiagramType = (typeof DIAGRAM_TYPES)[number]
 
-/** 使用通用图形平台的图种 */
-export const GRAPH_DIAGRAM_TYPES = ['UML_CLASS', 'UML_SEQUENCE', 'FLOWCHART'] as const
+/** 使用通用图形平台的图种（UML_SEQUENCE 自 C3 起使用专用语义模型，不在此列） */
+export const GRAPH_DIAGRAM_TYPES = ['UML_CLASS', 'FLOWCHART'] as const
 export type GraphDiagramType = (typeof GRAPH_DIAGRAM_TYPES)[number]
 
 /** UML 类图元素种类 */
@@ -139,13 +140,11 @@ export type FlowchartConnectionData = z.infer<typeof flowchartConnectionDataSche
 
 const ELEMENT_DATA_SCHEMAS: Record<GraphDiagramType, z.ZodTypeAny> = {
   UML_CLASS: classElementDataSchema,
-  UML_SEQUENCE: sequenceElementDataSchema,
   FLOWCHART: flowchartElementDataSchema,
 }
 
 const CONNECTION_DATA_SCHEMAS: Record<GraphDiagramType, z.ZodTypeAny> = {
   UML_CLASS: classConnectionDataSchema,
-  UML_SEQUENCE: sequenceConnectionDataSchema,
   FLOWCHART: flowchartConnectionDataSchema,
 }
 
@@ -219,6 +218,12 @@ export function isGraphDocument(
     (GRAPH_DIAGRAM_TYPES as readonly string[]).includes(document.type) &&
     document.semantic.kind === 'graph'
   )
+}
+
+export function isSequenceDocument(
+  document: DiagramDocumentV2,
+): document is DiagramDocumentV2 & { type: 'UML_SEQUENCE'; semantic: SequenceSemanticModel } {
+  return document.type === 'UML_SEQUENCE' && document.semantic.kind === 'sequence'
 }
 
 export function isErDocument(

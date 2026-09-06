@@ -20,26 +20,66 @@ actor 认证服务
   it('声明参与者并按书写顺序生成消息', () => {
     const result = parseSequenceScript(SAMPLE)
     expect(result.warnings).toEqual([])
-    expect(result.elements.map((element) => element.kind)).toEqual([
+    expect(result.semantic.participants.map((participant) => participant.kind)).toEqual([
       'participant',
       'participant',
       'actor',
     ])
-    expect(result.connections.map((connection) => connection.kind)).toEqual([
+    expect(result.semantic.messages.map((message) => message.kind)).toEqual([
       'message',
       'message',
       'return',
       'self-message',
     ])
-    const orders = result.connections.map((connection) => connection.data.order)
-    expect(orders).toEqual([0, 1, 2, 3])
-    expect(result.connections[0]?.data.label).toBe('输入账号密码')
+    expect(result.semantic.messages.map((message) => message.order)).toEqual([0, 1, 2, 3])
+    expect(result.semantic.messages[0]?.label).toBe('输入账号密码')
+  })
+
+  it('activate/deactivate 与 alt/opt/loop 块（C3）', () => {
+    const result = parseSequenceScript(`
+participant 用户
+participant 服务
+
+activate 服务
+用户 -> 服务: 请求
+loop 密码错误重试
+  服务 -> 服务: 校验失败
+end
+deactivate 服务
+用户 -> 服务: 结束
+`)
+    expect(result.warnings).toEqual([])
+    expect(result.semantic.activations).toEqual([
+      { id: 'act-1', participantId: 'seq-服务', fromOrder: 0, toOrder: 1 },
+    ])
+    expect(result.semantic.fragments).toEqual([
+      {
+        id: 'frag-1',
+        type: 'loop',
+        condition: '密码错误重试',
+        fromOrder: 1,
+        toOrder: 1,
+        participantIds: [],
+      },
+    ])
+  })
+
+  it('未闭合 activate/片段块按最后一条消息收尾并提示', () => {
+    const result = parseSequenceScript(`
+participant A
+activate A
+opt 校验
+A -> A: 自检
+`)
+    expect(result.semantic.activations[0]?.toOrder).toBe(0)
+    expect(result.semantic.fragments[0]?.toOrder).toBe(0)
+    expect(result.warnings.some((warning) => warning.includes('未闭合'))).toBe(true)
   })
 
   it('未声明的参与者报 warning 且不建消息', () => {
     const result = parseSequenceScript('用户 -> 服务: 你好')
-    expect(result.elements).toHaveLength(0)
-    expect(result.connections).toHaveLength(0)
+    expect(result.semantic.participants).toHaveLength(0)
+    expect(result.semantic.messages).toHaveLength(0)
     expect(result.warnings.some((warning) => warning.includes('未声明'))).toBe(true)
   })
 
@@ -49,17 +89,15 @@ participant A
 participant A
 这是一句中文
 `)
-    expect(result.elements).toHaveLength(1)
+    expect(result.semantic.participants).toHaveLength(1)
     expect(result.warnings.some((warning) => warning.includes('重复声明'))).toBe(true)
     expect(result.warnings.some((warning) => warning.includes('无法识别'))).toBe(true)
   })
 
   it('结果可组装为通过 schema 校验的时序图文档', () => {
     const result = parseSequenceScript(SAMPLE)
-    const document = {
-      ...createGraphDocument('UML_SEQUENCE', { name: '登录时序' }),
-      semantic: { kind: 'graph', elements: result.elements, connections: result.connections },
-    }
+    const base = createGraphDocument('FLOWCHART', { name: '登录时序' })
+    const document = { ...base, type: 'UML_SEQUENCE' as const, semantic: result.semantic }
     expect(documentV2Schema.safeParse(document).success).toBe(true)
   })
 })
@@ -108,7 +146,6 @@ end 结束
 process step1 提交 审核
 step1 --> step1
 `)
-    // step1 --> step1 是合法自环（决策出边校验只约束 decision）
     expect(result.elements[0]?.id).toBe('step1')
     expect(result.elements[0]?.data.name).toBe('提交 审核')
     expect(result.connections).toHaveLength(1)

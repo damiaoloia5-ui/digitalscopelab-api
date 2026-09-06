@@ -29,6 +29,24 @@ export type {
   ViewportState,
 } from './semantics'
 export { erSemanticOf, graphSemanticOf } from './semantics'
+export type { SequenceDocumentV2 } from './semantics'
+export * from './sequence'
+export {
+  addSequenceActivationCommand,
+  addSequenceFragmentCommand,
+  addSequenceMessageCommand,
+  addSequenceParticipantCommand,
+  moveSequenceParticipantCommand,
+  removeSequenceActivationCommand,
+  removeSequenceFragmentCommand,
+  removeSequenceMessageCommand,
+  removeSequenceParticipantCommand,
+  reorderSequenceMessageCommand,
+  updateSequenceActivationCommand,
+  updateSequenceFragmentCommand,
+  updateSequenceMessageCommand,
+  updateSequenceParticipantCommand,
+} from './commands-sequence'
 export { migrateDocument, migrateRawDocument, SUPPORTED_INPUT_VERSIONS } from './migrate'
 export * from './graph'
 export * from './graph-schema'

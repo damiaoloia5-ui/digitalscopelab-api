@@ -1,6 +1,7 @@
 import type { ErCardinality } from '../sql/er-model'
 
 import type { DiagramType, GraphDiagramType, GraphSemanticModel } from './graph'
+import type { SequenceSemanticModel } from './sequence'
 
 /**
  * ER 语义模型（R5 / ADR-010）：一份语义数据，两种 notation 视图（Relational / Chen）。
@@ -117,8 +118,8 @@ export interface DiagramDocumentV2Metadata {
   source: 'sql-import' | 'manual' | 'import' | 'cloud' | 'migration'
 }
 
-/** 语义判别联合：ER（实体/字段/关系）与通用图形（元素/连线） */
-export type DiagramSemantic = ErSemanticModel | GraphSemanticModel
+/** 语义判别联合：ER（实体/字段/关系）/ 通用图形（元素/连线）/ 时序专用（参与者/消息/激活/片段） */
+export type DiagramSemantic = ErSemanticModel | GraphSemanticModel | SequenceSemanticModel
 
 export interface DiagramDocumentV2 {
   version: 2
@@ -132,10 +133,16 @@ export interface DiagramDocumentV2 {
 /** ER 图文档（type 收窄 + semantic 收窄） */
 export type ErDocumentV2 = DiagramDocumentV2 & { type: 'ER'; semantic: ErSemanticModel }
 
-/** 通用图形图种文档（类图/时序图/流程图） */
+/** 通用图形图种文档（类图/用例/活动/流程/DFD/架构/功能结构） */
 export type GraphDocumentV2 = DiagramDocumentV2 & {
   type: GraphDiagramType
   semantic: GraphSemanticModel
+}
+
+/** UML 时序图文档（专用语义模型，C3） */
+export type SequenceDocumentV2 = DiagramDocumentV2 & {
+  type: 'UML_SEQUENCE'
+  semantic: SequenceSemanticModel
 }
 
 /** 运行时收窄：ER 专用投影/命令在非 ER 文档上立刻失败（可读错误而非静默错乱） */
