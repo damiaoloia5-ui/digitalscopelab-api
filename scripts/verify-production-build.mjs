@@ -24,11 +24,14 @@ const FORBIDDEN_EVERYWHERE = [
 ]
 const FORBIDDEN_WEB_ONLY = [{ pattern: /devCode/, label: 'devCode 调试入口' }]
 
-const REQUIRED_PER_APP = {
-  'apps/main-web/dist': 'https://api.digitalscopelab.com',
-  'apps/diagram-web/dist': 'https://api.digitalscopelab.com',
-  'apps/admin-web/dist': 'https://api.digitalscopelab.com',
-}
+// ADR-018：生产 API 地址的单一来源是 dist/config.js（运行时配置），
+// 不再要求注入 JS bundle（bundle 只保留构建期回退值）
+const REQUIRED_CONFIG_FILES = [
+  'apps/main-web/dist/config.js',
+  'apps/diagram-web/dist/config.js',
+  'apps/admin-web/dist/config.js',
+]
+const REQUIRED_API_URL = 'https://api.digitalscopelab.com'
 
 const SCANNABLE = ['.js', '.css', '.html', '.json', '.svg']
 
@@ -47,7 +50,12 @@ function fail(messages) {
 
 function main() {
   const violations = []
-  const targets = [...Object.keys(REQUIRED_PER_APP), 'apps/api-server/dist']
+  const targets = [
+    'apps/main-web/dist',
+    'apps/diagram-web/dist',
+    'apps/admin-web/dist',
+    'apps/api-server/dist',
+  ]
 
   for (const target of targets) {
     const dir = path.join(ROOT, target)
@@ -67,24 +75,24 @@ function main() {
     }
   }
 
-  for (const [dir, required] of Object.entries(REQUIRED_PER_APP)) {
-    let found = false
-    for (const file of walk(path.join(ROOT, dir))) {
-      if (readFileSync(file, 'utf8').includes(required)) {
-        found = true
-        break
-      }
+  for (const configFile of REQUIRED_CONFIG_FILES) {
+    const full = path.join(ROOT, configFile)
+    if (!existsSync(full)) {
+      violations.push(`缺少运行时配置 ${configFile}（public/config.js 应随构建进入 dist）`)
+      continue
     }
-    if (!found) violations.push(`${dir} 未包含生产 API 地址 ${required}（检查 .env.production 注入）`)
+    const text = readFileSync(full, 'utf8')
+    if (!text.includes(REQUIRED_API_URL)) {
+      violations.push(`${configFile} 未包含生产 API 地址 ${REQUIRED_API_URL}`)
+    }
+    if (text.includes('SECRET') || text.includes('PEPPER')) {
+      violations.push(`${configFile} 疑似包含敏感键（仅允许 PUBLIC 值）`)
+    }
   }
 
   if (violations.length > 0) fail(violations)
   console.log(
-    JSON.stringify(
-      { ok: true, scanned: targets, required: Object.values(REQUIRED_PER_APP)[0] },
-      null,
-      2,
-    ),
+    JSON.stringify({ ok: true, scanned: targets, runtimeConfig: REQUIRED_CONFIG_FILES }, null, 2),
   )
 }
 

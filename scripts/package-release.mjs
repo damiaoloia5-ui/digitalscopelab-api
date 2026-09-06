@@ -209,6 +209,25 @@ function main() {
     ),
   )
 
+  // Staging 配置校验（ADR-018）：staging 模板不得引用生产 API（防 Staging→Production 串环境）
+  for (const app of ['main-web', 'diagram-web', 'admin-web']) {
+    const stagingConfig = path.join(bundleDir, `web/${app}/config.staging.js`)
+    if (existsSync(stagingConfig)) {
+      const text = readFileSync(stagingConfig, 'utf8')
+      if (text.includes('api.digitalscopelab.com')) {
+        rmSync(bundleDir, { recursive: true, force: true })
+        console.error(
+          JSON.stringify(
+            { ok: false, violation: `web/${app}/config.staging.js 引用了生产 API 地址` },
+            null,
+            2,
+          ),
+        )
+        process.exit(1)
+      }
+    }
+  }
+
   // 硬审计（失败即中止并清理，不产出工件）
   const { counts, violations } = auditBundle(bundleDir)
   if (violations.length > 0) {

@@ -17,16 +17,46 @@ export interface PublicAppConfig {
   siteUrl: string
   /** analytics 批量上报完整端点 */
   analyticsEndpoint: string
+  /** 部署环境标识（production / staging / development；仅用于 UI 标识） */
+  environment: string
+}
+
+/**
+ * 运行时公共配置（index.html 中 /config.js 注入；仅 PUBLIC 值）。
+ * 部署模型（ADR-018）：同一静态 Artifact + 环境特定 config.js 覆盖——
+ * Staging 部署时覆盖该文件即可让前端请求 Staging API。
+ */
+export interface RuntimePublicConfig {
+  apiBaseUrl?: string
+  siteUrl?: string
+  environment?: string
+}
+
+export function readRuntimePublicConfig(): RuntimePublicConfig {
+  // 经 globalThis 访问（本包保持环境无关：node 测试环境无 window 也不报错）
+  const scope = globalThis as { window?: { __DIGITALSCOPE_CONFIG__?: unknown } }
+  const raw = scope.window?.__DIGITALSCOPE_CONFIG__
+  if (raw === null || typeof raw !== 'object') return {}
+  const record = raw as Record<string, unknown>
+  const picked: RuntimePublicConfig = {}
+  if (typeof record.apiBaseUrl === 'string') picked.apiBaseUrl = record.apiBaseUrl
+  if (typeof record.siteUrl === 'string') picked.siteUrl = record.siteUrl
+  if (typeof record.environment === 'string') picked.environment = record.environment
+  return picked
 }
 
 export const ANALYTICS_EVENTS_PATH = '/api/v1/analytics/events'
 
 export function resolvePublicConfig(env: Record<string, string | undefined>): PublicAppConfig {
-  const apiBaseUrl = (env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
-  const siteUrl = (env.VITE_SITE_URL ?? '').replace(/\/+$/, '')
+  // 运行时 config.js 优先于构建期注入（同一 Artifact 的 Staging/Production 切换点）
+  const runtime = readRuntimePublicConfig()
+  const apiBaseUrl = (runtime.apiBaseUrl ?? env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
+  const siteUrl = (runtime.siteUrl ?? env.VITE_SITE_URL ?? '').replace(/\/+$/, '')
+  const environment = runtime.environment ?? 'production'
   return {
     apiBaseUrl,
     siteUrl,
     analyticsEndpoint: `${apiBaseUrl}${ANALYTICS_EVENTS_PATH}`,
+    environment,
   }
 }
