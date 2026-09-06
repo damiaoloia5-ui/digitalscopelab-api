@@ -41,7 +41,7 @@
 # 保留（或重新解压）上一版本工件：
 cd /opt/digitalscopelab
 tar -xzf ~/archive/digitalscopelab-release-v<上一版本>.tar.gz -C . --strip-components=1
-cd api-server && pnpm install --prod && npx prisma migrate deploy
+cd api-server && pnpm install --prod --frozen-lockfile && npx prisma generate && npx prisma migrate deploy
 pm2 restart digitalscopelab-api --update-env
 # 静态站点同步回滚：
 rsync -a --delete ../web/main-web/ /var/www/digitalscopelab.com/

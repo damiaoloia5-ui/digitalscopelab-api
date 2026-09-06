@@ -50,7 +50,10 @@ function shouldExcludeDir(name) {
   return EXCLUDED_DIRS.has(name)
 }
 
+const ENV_TEMPLATE_ALLOWLIST = /^\.env(\.\w+)?\.example$/
+
 function shouldExcludeFile(name) {
+  if (ENV_TEMPLATE_ALLOWLIST.test(name)) return false
   if (EXCLUDED_FILES.has(name)) return true
   return EXCLUDED_FILE_PATTERNS.some((pattern) => pattern.test(name))
 }
@@ -96,7 +99,9 @@ function safetyCheck(files) {
   const issues = []
   for (const file of files) {
     const lower = file.rel.toLowerCase()
-    if (/^\.env($|\.)/.test(path.basename(lower)) || /\.env\./.test(lower)) {
+    const base = path.basename(lower)
+    const isEnvTemplate = /^\.env(\.\w+)?\.example$/.test(base)
+    if (!isEnvTemplate && (/^\.env($|\.)/.test(base) || /\.env\./.test(lower))) {
       issues.push(`包含 env 文件：${file.rel}`)
       continue
     }

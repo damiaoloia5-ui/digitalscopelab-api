@@ -89,7 +89,7 @@ coverage/git 零容忍，违规即失败）。
 
 ### Staging / Production 部署（同一流程）
 
-解压 → `cd api-server && cp .env.example .env && pnpm install --prod && npx prisma generate` →
+解压 → `cd api-server && cp .env.example .env && pnpm install --prod --frozen-lockfile && npx prisma generate` →
 `npx prisma migrate deploy` → `pm2 start ../pm2/ecosystem.config.cjs --env <env>` →
 静态目录 rsync → 健康验证。完整步骤与环境变量见
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) 与工件内 RUNBOOK.md。生产机不执行 git 操作。

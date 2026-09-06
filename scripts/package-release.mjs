@@ -167,6 +167,14 @@ function main() {
     path.join(bundleDir, 'api-server/pnpm-workspace.yaml'),
     buildReleasePnpmWorkspaceYaml(),
   )
+  // 可复现安装（审计 H13）：在 bundle 的 api-server 内生成独立 lockfile——
+  // 发布清单的 semver 范围被冻结为具体版本，`pnpm install --prod --frozen-lockfile`
+  // 两个月后安装结果一致。
+  execFileSync('pnpm', ['install', '--prod', '--lockfile-only'], {
+    cwd: path.join(bundleDir, 'api-server'),
+    stdio: 'pipe',
+    shell: process.platform === 'win32',
+  })
 
   // Web 静态文件
   for (const app of ['main-web', 'diagram-web', 'admin-web']) {
