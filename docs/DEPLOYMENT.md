@@ -6,11 +6,11 @@
 
 ## 环境矩阵
 
-| 环境        | 目标机器                  | 用途           | 工件                                |
-| ----------- | ------------------------- | -------------- | ----------------------------------- |
-| development | 本地 Windows              | 日常开发       | —（Vite dev / tsx watch）           |
+| 环境        | 目标机器                  | 用途           | 工件                                    |
+| ----------- | ------------------------- | -------------- | --------------------------------------- |
+| development | 本地 Windows              | 日常开发       | —（Vite dev / tsx watch）               |
 | staging     | 腾讯云 4GB                | 集成测试与验收 | `digitalscopelab-release-v<ver>.tar.gz` |
-| production  | 搬瓦工 1GB RAM / 20GB SSD | 线上服务       | 同上（通过 Staging 验收后同一工件） |
+| production  | 搬瓦工 1GB RAM / 20GB SSD | 线上服务       | 同上（通过 Staging 验收后同一工件）     |
 
 发布顺序固定：本地构建工件 → Staging 部署验收 → 通过后同一工件上生产。禁止跳过 Staging。
 
@@ -77,20 +77,20 @@ digitalscopelab-release-v<ver>/
    rsync -a --delete /opt/digitalscopelab/web/admin-web/   /var/www/admin/
    ```
 7. Nginx：按 `nginx/digitalscopelab.conf.example` 启用（显式 server_name，不影响既有
-   panel.*/tools.* 站点；主域名 80 端口只有单一 server 块）
+   panel._/tools._ 站点；主域名 80 端口只有单一 server 块）
 8. 验证：`curl https://<api>/health`、`/health/ready`、三站点页面、`node ../scripts/smoke-test.mjs`
 
 ## 环境变量（api-server/.env）
 
-| 变量 | staging | production |
-| --- | --- | --- |
-| NODE_ENV | staging | production |
-| PORT | 3000 | 3000 |
-| DATABASE_URL | file:./data/app.db | file:./data/app.db |
-| CORS_ORIGINS | Staging 三域名（显式列出） | https://digitalscopelab.com,https://diagram.digitalscopelab.com,https://admin.digitalscopelab.com |
-| TRUST_PROXY | true | true |
-| AUTH_PEPPER | ≥16 位随机值（必填，缺失拒绝启动） | 同左 |
-| SMS_PROVIDER / WECHAT_PROVIDER / EMAIL_PROVIDER | disabled（真实接入另行授权） | disabled（mock 在生产直接拒绝启动） |
+| 变量                                            | staging                            | production                                                                                        |
+| ----------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| NODE_ENV                                        | staging                            | production                                                                                        |
+| PORT                                            | 3000                               | 3000                                                                                              |
+| DATABASE_URL                                    | file:./data/app.db                 | file:./data/app.db                                                                                |
+| CORS_ORIGINS                                    | Staging 三域名（显式列出）         | https://digitalscopelab.com,https://diagram.digitalscopelab.com,https://admin.digitalscopelab.com |
+| TRUST_PROXY                                     | true                               | true                                                                                              |
+| AUTH_PEPPER                                     | ≥16 位随机值（必填，缺失拒绝启动） | 同左                                                                                              |
+| SMS_PROVIDER / WECHAT_PROVIDER / EMAIL_PROVIDER | disabled（真实接入另行授权）       | disabled（mock 在生产直接拒绝启动）                                                               |
 
 其余变量见 `.env.example` 注释。前端生产地址在构建期由各 app 的 `.env.production` 注入
 （`VITE_API_BASE_URL=https://api.digitalscopelab.com`），Staging 构建用显式环境变量覆盖。
@@ -104,7 +104,7 @@ digitalscopelab-release-v<ver>/
 
 ## 回滚
 
-工件化回滚：保留上一版本工件目录（或重新解压旧 tar.gz）→ `pm2 restart digitalscopelab-api --update-env`。
+工件化回滚：保留上一版本工件目录（或重新解压旧 tar.gz）→ `pm2 restart dsl-platform-api --update-env`。
 迁移回滚优先「前滚修复」（SQLite down 迁移风险高）。生产机不做 git 操作。
 
 ## 日志

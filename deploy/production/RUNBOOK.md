@@ -6,7 +6,7 @@
 
 | 项       | 位置                                                              |
 | -------- | ----------------------------------------------------------------- |
-| API 进程 | `pm2 status` / `pm2 logs digitalscopelab-api`                     |
+| API 进程 | `pm2 status` / `pm2 logs dsl-platform-api`                        |
 | 数据库   | `/opt/digitalscopelab/api-server/prisma/data/`（SQLite）          |
 | 备份     | 备份目录（cron 每日 `scripts/backup-db.mjs`）                     |
 | 健康     | `curl -s https://<api>/health` 与 `/health/ready`                 |
@@ -15,7 +15,7 @@
 
 ## 场景：服务不可用
 
-1. `pm2 status` —— stopped/errored？`pm2 restart digitalscopelab-api`
+1. `pm2 status` —— stopped/errored？`pm2 restart dsl-platform-api`
 2. `curl localhost:3000/health` 本机通、公网不通 → 检查 Nginx `systemctl status nginx` 与证书
 3. `/health/ready` 返回数据库 down → 检查磁盘是否写满（`df -h`），SQLite 所在分区
 4. 反复崩溃 → `pm2 logs --err 200` 定位；必要时回滚（见下）
@@ -23,7 +23,7 @@
 ## 场景：数据库恢复（真实恢复）
 
 1. 停写：管理后台开启维护模式（业务 503，管理端点可用）
-2. `pm2 stop digitalscopelab-api`
+2. `pm2 stop dsl-platform-api`
 3. 找到备份：`ls -t <备份目录>/db-*.sqlite.gz | head -1`
 4. 恢复（备份是 .backup 快照的 gzip）：
    ```bash
@@ -32,7 +32,7 @@
    mv restored.db prisma/data/app.db
    ```
 5. 校验：`sqlite3 prisma/data/app.db "PRAGMA integrity_check;"` → `ok`
-6. `pm2 start digitalscopelab-api` → `/health/ready` 通过 → 关闭维护模式
+6. `pm2 start dsl-platform-api` → `/health/ready` 通过 → 关闭维护模式
 7. 事后：把 broken 文件异地保存排查根因，并在本文件记录事故
 
 ## 场景：回滚应用版本（工件化）
@@ -42,7 +42,7 @@
 cd /opt/digitalscopelab
 tar -xzf ~/archive/digitalscopelab-release-v<上一版本>.tar.gz -C . --strip-components=1
 cd api-server && pnpm install --prod --frozen-lockfile && npx prisma generate && npx prisma migrate deploy
-pm2 restart digitalscopelab-api --update-env
+pm2 restart dsl-platform-api --update-env
 # 静态站点同步回滚：
 rsync -a --delete ../web/main-web/ /var/www/digitalscopelab.com/
 rsync -a --delete ../web/diagram-web/ /var/www/diagram/
@@ -62,7 +62,7 @@ rsync -a --delete ../web/admin-web/ /var/www/admin/
 
 - 限流默认：全局 300/min、认证 20/min、单手机 24h 10 条、单 IP 1h 20 条
 - 处置：管理后台封禁用户（吊销全部会话）；必要时 Nginx 屏蔽 IP
-- 复核：`pm2 logs digitalscopelab-api | grep sms_code_sent`（手机号已脱敏）
+- 复核：`pm2 logs dsl-platform-api | grep sms_code_sent`（手机号已脱敏）
 
 ## 备份策略
 

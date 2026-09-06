@@ -15,6 +15,6 @@
 - [ ] 确认 `apps/api-server/.env`：`NODE_ENV=staging`、`CORS_ORIGINS=<staging 前端域名列表>`、`TRUST_PROXY=true`
 - [ ] `pnpm build`（staging 模式可用 `pnpm build:staging`）
 - [ ] Schema 有变更时：`pnpm db:migrate`
-- [ ] `pm2 restart digitalscopelab-api --update-env`（首次用 `pm2 start deploy/pm2/ecosystem.config.cjs --env staging`）
+- [ ] `pm2 restart dsl-platform-api --update-env`（首次用 `pm2 start deploy/pm2/ecosystem.config.cjs --env staging`）
 - [ ] 同步前端 dist 到站点目录
 - [ ] 验证：`curl https://<staging-api>/health` 与 `/api/v1/health/ready` 返回 success

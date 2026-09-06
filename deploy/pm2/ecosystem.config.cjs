@@ -5,6 +5,9 @@
  * 环境变量（CORS_ORIGINS / DATABASE_URL 等）通过服务器上的 .env
  * 或部署平台注入，不写入本文件。
  *
+ * Ecosystem v1 / Phase 6：进程名 dsl-platform-api（生态唯一命名注册表：
+ * dsl-platform-api=3000，dsl-blog=3100）。
+ *
  * 用法：
  *   pm2 start deploy/pm2/ecosystem.config.cjs --env staging
  *   pm2 start deploy/pm2/ecosystem.config.cjs --env production
@@ -12,7 +15,7 @@
 module.exports = {
   apps: [
     {
-      name: 'digitalscopelab-api',
+      name: 'dsl-platform-api',
       cwd: '/opt/digitalscopelab/api-server', // 真实生产路径；bundle 内运行时按 RESTORE.md 迁移后生效
       script: 'dist/index.js',
       exec_mode: 'fork',
