@@ -1,35 +1,73 @@
-# Changelog
+# 更新日志
 
-遵循语义化版本。版本号唯一来源为根目录 `package.json`。
+## v0.12.0-rc.1（2026-09-06）
 
-## 0.10.0 — 2026-09-05（rc.1，Pre-Staging Hardening + Chen ER）
+发布候选：进入腾讯云 Staging 前的最终本地版本。功能冻结（9 类图种，见 ADR-017）。
 
-第二轮加固与新能力：
+### Added
 
-- **Pre-Staging Hardening**：统一生产配置层（API Base/Site URL/Analytics 端点 + 跨源传输）；Provider 选择器与生产守卫（mock/缺凭据启动失败，disabled 显式降级）；验证码先发送后落库、BIND/PASSWORD 需登录、渠道判别 Schema；微信票据一次性消费；会话写放大治理；SQLite WAL/busy_timeout/foreign_keys；数据保留与维护脚本（dry-run/分批）；普通索引不再误标 UNIQUE；ALTER TABLE ADD 支持；复合 FK 校验；关系语义保守推断（基数/参与/inferred）。
-- **DiagramDocument v2**：一份 ER 语义 + Relational/Chen 双表示法视图（坐标分离、无损迁移 v1→v2、命令栈修复）
-- **关系型图加固**：障碍感知路由、自环外侧成环、平行边错峰、基数端点标签（画布/导出同几何）、50/100/200 实体性能基线
-- **陈氏 ER 图**：实体/弱实体/关系/标识关系/属性族（key/multivalued/derived/composite）/关系属性/参与/基数/关联表折叠策略；专用布局与编辑
-- **隐私与 Admin**：analytics props 白名单 + SQL 聚合下推 + 登录用户关联；最后管理员保护；配置键白名单；no-store；维护模式即时失效
-- **发布链**：source/release 打包（密钥检查）、备份 .sqlite.gz、Nginx 真实域名、PM2 /opt 路径
+- **五类新图种**（全部运行在统一图形平台）：UML 用例图（系统边界自动包络、
+  «include»/«extend»/泛化）、UML 活动图（初始/决策/分叉/汇接/终点、守卫、泳道）、
+  数据流图 DFD（Yourdon/DeMarco 单标准、非法直连校验、dfdLevel 层级元数据）、
+  功能结构图（contains 层级树、环/多父预防）、架构图（19 预置 + 自定义组件、
+  分组/分层包络、协议与双向连接）
+- **时序图补完（专用语义模型 ADR-016）**：participants/messages/activations/
+  fragments；激活条与 alt/opt/loop 组合片段；DSL 支持 activate/deactivate 与
+  alt/opt/loop…end 块；v0.11 graph 语义文档解析层自动升级（用户数据零丢失）
+- **统一埋点**：diagram_created/opened/saved/exported + diagramType/exportType/
+  elementCount/connectionCount（严格白名单，无用户内容）
+- 管理概览每图种分布（groupBy type）；项目页类型徽章与按类型跳转；DFD 层级选择器
+- `verify:production-build` 门禁脚本；Release 工件硬审计（文件清单计数输出）
 
-## 0.9.0 — 2026-09-05（Production Release Candidate）
+### Changed
 
-首个功能完整的可上线版本：
+- **部署文档单一真相**：只保留 Artifact Deploy 流程（生产不 git pull）；
+  RUNBOOK 回滚改工件化
+- Nginx 示例修复主域名 80 端口重复 server 块（第二个块会被忽略并告警）
+- HomePage 重构为三组十图（数据库设计/UML 建模/软件设计），全部真实可用
+- 避障路由升级（ADR-015）：16 侧对候选 × 无关节点碰撞过滤 × 最短择优；
+  平行边 lane 偏移；容器（边界/泳道/分组）不作障碍
 
-- **游客工具链**：MySQL DDL 解析（自研解析器）→ ER 图生成 → SVG 渲染（缩放/平移/选中）→ 编辑（拖拽/属性面板/撤销重做）→ elkjs 自动布局 → SVG/PNG/JSON 导出与导入 → IndexedDB 本地草稿
-- **账户体系**：手机验证码/密码 + 微信扫码（Mock Provider 全链路）+ 邮箱辅助身份；多身份绑定同一账户；argon2id；会话 Cookie
-- **云端项目**：Project/Diagram 模型与 API，严格所有权，软删除
-- **管理后台**：角色守卫、运营总览、用户封禁、审计日志、站点配置、使用统计
-- **平台基础**：统一 API 信封/错误体系/请求 ID/结构化日志（脱敏）/限流/验证码防滥用/优雅退出；维护模式与 Origin 纵深校验
-- **运维**：备份/恢复演练/监控/冒烟脚本、生产 RUNBOOK、Nginx/PM2 参考配置
+### Fixed
 
-## 0.1.0 — 2026-09-05
+- **[BLOCKER] 生产 API 地址**：三前端 .env.production 注入
+  https://api.digitalscopelab.com（此前生产构建回退同源导致跨域请求错误）
+- **[BLOCKER] Release 工件混入数据库**：dev.db/test.db/WAL/SHM 打包排除 +
+  硬审计失败即中止（此前工件携带开发数据库）
+- **[BLOCKER] workspace 依赖不可部署**：Release 生成自包含 api-server 清单
+  （剥离 workspace:*（已内联）、prisma CLI 入生产依赖、start/migrate/maintenance
+  脚本），解压后 `pnpm install --prod` 即可运行
+- **[BUG] 删除→撤销位置丢失**：快照包含位置（移动→删除→撤销回到移动后位置，
+  而非 0,0）
+- **[BUG] 多重性校验**：接受 1..*/0..*（原 regex 拒绝开区间）
+- **[BUG] Graph Schema 过宽**：按 DiagramType 的 element/connection data schema
+  收紧（跨图种 data 互不接受；import/cloud/server 共闸）
+- **[BUG] 导出裁切**：取景纳入连线折线/自环/标签
+- **[SECURITY] Provider 状态伪装**：tencent/wechat 未接入实现时对外
+  unavailable + enabled=false（capabilities 透出 state；禁止"显示可用实为空实现"）
+- **[UI] devCode 调试提示**：生产构建 DCE 剔除（import.meta.env.DEV 门控）
 
-P0 · 工程初始化与平台基础设施。
+### Security
 
-- 建立 pnpm Monorepo：apps（main-web / diagram-web / admin-web / api-server）+ packages（types / utils / config / ui / diagram-core）
-- 统一 API 服务：响应信封、错误体系、请求 ID、结构化日志（含脱敏）、Helmet / CORS 白名单 / 限流、环境变量启动校验、优雅退出、健康检查（存活 + 就绪）、Prisma + SQLite 基础
-- 三个 Vue 3 前端应用：路由、布局、404、路由加载进度条；共享设计系统（packages/ui）
-- 工程化：TypeScript strict、ESLint（flat config）、Prettier、Vitest 测试基线、版本号单一来源同步脚本
-- 文档（架构 / 开发 / 部署 / API / 安全）与部署参考（Nginx / PM2 / 环境清单）
+- 生产构建扫描零容忍：localhost/127.0.0.1/.example/mock-provider/devCode
+- Release 工件扫描零容忍：数据库/.env/私钥/node_modules/coverage/git
+- 安全回归全过：Auth/Session/CORS/Admin/Ownership/Mock Guard/埋点 PII
+
+### Deployment
+
+- 工件布局与服务器目录一一对应（api-server → /opt/digitalscopelab/api-server；
+  web → /var/www/*）；maintenance/backup/restore 运行时入口随包携带
+- Prisma 生产链验证：Release 清单含 prisma CLI，`pnpm install --prod` →
+  `prisma migrate deploy` 可执行（Fresh DB 演练见 DEVLOG）
+
+## v0.11.0-rc.1（2026-09-05）
+
+统一图形平台 + UML 类图 + 交互脚本时序图 + 流程脚本流程图（详见 docs/DEVLOG.md）。
+
+## v0.10.0-rc.1（2026-09-04）
+
+上线前加固 + 陈氏 ER + DiagramDocument v2 + 避障路由 + 生产部署工件链。
+
+## v0.9.0-rc.1（2026-09-03）
+
+认证/安全/日志/限流/Prisma 基线与三前端骨架。

@@ -317,3 +317,48 @@
 ### 判定
 
 READY FOR TENCENT CLOUD STAGING（等待用户授权连接后再执行；本轮按指令停止于本地 RC）。
+
+## 2026-09-06 · C1–C9：审计修复 + 五新图种 + 部署工件加固（v0.12.0-rc 开发）
+
+### C0 审计复核（逐项实测）
+
+- BLOCKER1/2/3 与 Undo 位置/多重性/Schema 宽度/路由/取景/Provider 伪装全部确认存在；
+  Import Error UI 确认已存在（ALREADY FIXED，GraphEditorShell 渲染 importError）。
+
+### C1 生产构建与工件
+
+- 三前端 .env.production 注入生产 API/站点地址；verify:production-build 门禁
+  （禁 localhost/127.0.0.1/.example/mock-provider/devCode[前端]，断言 api 地址存在）
+- package-release 重写：DB/WAL/SHM 排除、自包含 api-server 清单（剥离 workspace:*、
+  prisma CLI 入生产依赖、start/migrate/maintenance 脚本）、maintenance 编译入口入包、
+  打包硬审计（DB/env/私钥/node_modules/coverage/git 零容忍）——再生 v0.11 工件
+  audit 全 0（107 文件）
+- Nginx 主域 80 重复 server 块修复；DEPLOYMENT.md 单一真相（Artifact Deploy）；
+  RUNBOOK 工件化回滚；admin devCode 提示 DEV 门控 + 更名（生产 DCE 剔除）
+
+### C2 平台加固
+
+- 删除→撤销快照含位置（回归测试覆盖移动→删除→撤销）；多重性 1..*/0..* 修复
+- 类型化 Schema Registry：data 按 DiagramType×kind 校验（双闸）
+- 避障路由（ADR-015）+ 几何测试（避障/平行边/自环/取景）
+- Provider Capability State（unavailable 语义 + capabilities 透出 + 3 测试）
+- 统一埋点 diagram_opened/saved/exported
+
+### C3 时序补完（ADR-016）
+
+- 专用语义模型 + v0.11 graph→sequence 解析层自动升级 + DSL activate/fragment 块
+- 专用编辑器（store/Canvas/Inspector/Shell）；200 消息规模夹具
+
+### C4–C8 五新图种（ADR-017）
+
+- 用例/活动(泳道)/DFD(Yourdon)/功能结构(contains 树)/架构(分组+协议)
+- 规模夹具：50 用例/100 活动/100 DFD/100 架构/911 模块全部零重叠
+
+### C9 统一 UX
+
+- HomePage 三组十图；路由×5 + SEO；项目/管理类型标签 9 类；DFD 层级选择器
+
+### 测试
+
+- 全仓 44 文件 361 用例（较 v0.11 +42）；浏览器 E2E：五新图种 + 时序专用编辑器 +
+  ER 双表示法回归全部通过（零重叠/包络真实/标签渲染/校验通过）
