@@ -1,3 +1,8 @@
+import { createHmac } from 'node:crypto'
+
+import { getEnv } from '../../config/env'
+import { logger } from '../../lib/logger'
+
 import type {
   BlogCategoryItem,
   BlogOverviewData,
@@ -10,7 +15,7 @@ import type {
 } from '@digitalscopelab/types'
 import type { Prisma } from '@prisma-blog/client'
 
-import { ConflictError, NotFoundError, ValidationError } from '../../lib/errors'
+import { ConflictError, NotFoundError, ServiceUnavailableError, ValidationError } from '../../lib/errors'
 
 import { logAdminAction } from '../admin/audit'
 import { getBlogPrisma } from './blog.client'
@@ -396,6 +401,47 @@ async function resolveTaxonomy(input: BlogPostWriteInput): Promise<{
   return result
 }
 
+/** Phase 8F：发布后触发 Blog 重建（HMAC-SHA256 + 时间戳防重放；失败记录，不回滚发布） */
+async function triggerBlogRebuild(publishContext: {
+  postId: string
+  slug: string
+  publishedAt: string
+}): Promise<string> {
+  const { blogPublishWebhookUrl, blogPublishWebhookSecret } = getEnv()
+  if (blogPublishWebhookUrl === null || blogPublishWebhookSecret === null) {
+    return 'skipped'
+  }
+  const timestamp = Math.floor(Date.now() / 1000).toString()
+  const rawBody = JSON.stringify(publishContext)
+  const signature = createHmac('sha256', blogPublishWebhookSecret)
+    .update(`${timestamp}:${rawBody}`)
+    .digest('hex')
+  try {
+    const response = await fetch(blogPublishWebhookUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-DSL-Timestamp': timestamp,
+        'X-DSL-Signature': `sha256=${signature}`,
+      },
+      body: rawBody,
+      signal: AbortSignal.timeout(10_000),
+    })
+    const webhook = `webhook ${response.status}`
+    if (!response.ok) {
+      logger.warn('blog_rebuild_webhook_failed', { ...publishContext, webhook })
+      return `${webhook}（重建未确认，请检查 Blog 服务端日志）`
+    }
+    return webhook
+  } catch (error) {
+    logger.warn('blog_rebuild_webhook_error', {
+      ...publishContext,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return 'webhook error（重建未触发）'
+  }
+}
+
 export async function publishBlogPost(adminId: string, id: string): Promise<BlogPostDetail> {
   const blog = getBlogPrisma()
   const post = await blog.post.findUnique({ where: { id } })
@@ -406,9 +452,16 @@ export async function publishBlogPost(adminId: string, id: string): Promise<Blog
   await blog.revision.create({
     data: { postId: id, content: post.content, note: 'publish-snapshot' },
   })
+  const publishedAt = post.publishedAt ?? new Date()
   await blog.post.update({
     where: { id },
-    data: { status: 'PUBLISHED', publishedAt: post.publishedAt ?? new Date() },
+    data: { status: 'PUBLISHED', publishedAt },
+  })
+
+  const webhook = await triggerBlogRebuild({
+    postId: id,
+    slug: post.slug,
+    publishedAt: publishedAt.toISOString(),
   })
 
   await logAdminAction({
@@ -417,9 +470,42 @@ export async function publishBlogPost(adminId: string, id: string): Promise<Blog
     action: 'blog.post.publish',
     targetType: 'blog.post',
     targetId: id,
-    detail: { slug: post.slug },
+    detail: { slug: post.slug, webhook },
   })
   return getBlogPost(id)
+}
+
+/** Phase 8F：真实管线预览 —— 经 Blog 受保护端点用其 remark/rehype 管线渲染 */
+export async function previewBlogPost(id: string): Promise<{
+  html: string
+  toc: unknown
+  readingMinutes: number
+  hasMath: boolean
+  hasMermaid: boolean
+}> {
+  const { blogPreviewApi, blogPreviewToken } = getEnv()
+  if (blogPreviewApi === null || blogPreviewToken === null) {
+    throw new ServiceUnavailableError('Blog 预览未配置（缺少 BLOG_PREVIEW_API / BLOG_PREVIEW_TOKEN）')
+  }
+  const post = await getBlogPrisma().post.findUnique({ where: { id } })
+  if (post === null) throw new NotFoundError('文章不存在')
+
+  const response = await fetch(`${blogPreviewApi.replace(/\/$/, '')}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Preview-Token': blogPreviewToken },
+    body: JSON.stringify({ content: post.content }),
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (!response.ok) {
+    throw new ServiceUnavailableError(`Blog 预览服务返回 ${response.status}`)
+  }
+  return (await response.json()) as {
+    html: string
+    toc: unknown
+    readingMinutes: number
+    hasMath: boolean
+    hasMermaid: boolean
+  }
 }
 
 export async function unpublishBlogPost(adminId: string, id: string): Promise<BlogPostDetail> {

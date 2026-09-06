@@ -50,6 +50,12 @@ export interface EnvConfig {
   mainPublishWebhookSecret: string | null
   /** 构建期快照读取令牌（/api/v1/cms/main/published 的 X-CMS-Token） */
   cmsReadToken: string
+  /** Blog 发布重建 Webhook（Phase 8F；未配置时发布跳过触发） */
+  blogPublishWebhookUrl: string | null
+  blogPublishWebhookSecret: string | null
+  /** Blog 真实预览端点与令牌（Phase 8F；未配置时预览代理 501） */
+  blogPreviewApi: string | null
+  blogPreviewToken: string | null
 }
 
 export class EnvValidationError extends Error {
@@ -104,6 +110,10 @@ const envSchema = z.object({
   MAIN_PUBLISH_WEBHOOK_URL: z.string().optional(),
   MAIN_PUBLISH_WEBHOOK_SECRET: z.string().optional(),
   CMS_READ_TOKEN: z.string().default('dev-cms-read-token'),
+  BLOG_PUBLISH_WEBHOOK_URL: z.string().optional(),
+  BLOG_PUBLISH_WEBHOOK_SECRET: z.string().optional(),
+  BLOG_PREVIEW_API: z.string().optional(),
+  BLOG_PREVIEW_TOKEN: z.string().optional(),
 })
 
 export function parseAndValidateEnv(raw: Record<string, string | undefined>): EnvConfig {
@@ -167,6 +177,10 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     mainPublishWebhookUrl: value.MAIN_PUBLISH_WEBHOOK_URL?.trim() || null,
     mainPublishWebhookSecret: value.MAIN_PUBLISH_WEBHOOK_SECRET?.trim() || null,
     cmsReadToken: value.CMS_READ_TOKEN,
+    blogPublishWebhookUrl: value.BLOG_PUBLISH_WEBHOOK_URL?.trim() || null,
+    blogPublishWebhookSecret: value.BLOG_PUBLISH_WEBHOOK_SECRET?.trim() || null,
+    blogPreviewApi: value.BLOG_PREVIEW_API?.trim() || null,
+    blogPreviewToken: value.BLOG_PREVIEW_TOKEN?.trim() || null,
   }
 }
 

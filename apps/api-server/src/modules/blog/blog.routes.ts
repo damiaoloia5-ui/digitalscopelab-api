@@ -9,6 +9,7 @@ import {
   createBlogSeries,
   getBlogOverview,
   getBlogPost,
+  previewBlogPost,
   listBlogPosts,
   listBlogSeries,
   listBlogTaxonomy,
@@ -136,6 +137,14 @@ blogAdminRouter.patch(
 blogAdminRouter.post('/posts/:id/publish', async (req, res, next) => {
   try {
     sendSuccess(res, await publishBlogPost(currentUser(req).id, String(req.params.id)))
+  } catch (error) {
+    next(error)
+  }
+})
+
+blogAdminRouter.get('/posts/:id/preview', async (req, res, next) => {
+  try {
+    sendSuccess(res, await previewBlogPost(String(req.params.id)))
   } catch (error) {
     next(error)
   }
