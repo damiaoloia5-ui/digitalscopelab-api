@@ -338,7 +338,7 @@ READY FOR TENCENT CLOUD STAGING（等待用户授权连接后再执行；本轮�
 
 ### C2 平台加固
 
-- 删除→撤销快照含位置（回归测试覆盖移动→删除→撤销）；多重性 1..*/0..* 修复
+- 删除→撤销快照含位置（回归测试覆盖移动→删除→撤销）；多重性 1.._/0.._ 修复
 - 类型化 Schema Registry：data 按 DiagramType×kind 校验（双闸）
 - 避障路由（ADR-015）+ 几何测试（避障/平行边/自环/取景）
 - Provider Capability State（unavailable 语义 + capabilities 透出 + 3 测试）
@@ -396,7 +396,7 @@ READY FOR TENCENT CLOUD STAGING（等待授权；按指令停止于本地 RC）�
 
 ### G1 Runtime Config（ADR-018，One Artifact）
 
-- public/config.js（window.__DIGITALSCOPE_CONFIG__，仅 PUBLIC 值）+ config.staging.js
+- public/config.js（window.**DIGITALSCOPE_CONFIG**，仅 PUBLIC 值）+ config.staging.js
   占位符模板；resolvePublicConfig 运行时优先；三站 + analytics 同源
 - verify-release-config（Production 含生产 API/environment；Staging 模板零生产域名）
 - verify-production-build 断言对象 bundle → dist/config.js；打包含 staging 模板
@@ -433,3 +433,20 @@ READY FOR TENCENT CLOUD STAGING（等待授权；按指令停止于本地 RC）�
 - v0.12.1 双工件；Dry Deployment（frozen install → generate → migrate →
   production boot health/ready → runtime config 双环境语义（staging 覆盖
   零生产域名）→ backup → restore rehearsal → maintenance → smoke 全过）
+
+## 2026-09-06 · E1：生态架构审计决策固化（纯文档）
+
+- 生态审计（工作区 ARCHITECTURE_AUDIT.md）确认决策落档：新增
+  ADR-020（apex 归 digitalscopelab-main；main-web 重新定位为 Diagram
+  Landing Page，当前不删除）、ADR-021（长期 MySQL，现阶段 SQLite 不动，
+  迁移独立阶段）、ADR-022（admin-web 原地演进为 DigitalScope Admin；
+  Blog 走 CMS/API + ContentRepository 适配；Main 保持 SSG + Webhook 重建）
+- ADR 编号缺口处理：git 全量历史核查确认 007–009 从未存在（编号跳跃非
+  文件丢失）；新增 decisions/README.md 索引并声明永久空缺、禁止补写；
+  ADR-019 按当前实现补录 Provider 注册表决策（原引用「ADR-009」修正）
+- 失效引用修正：PROJECT_PLAN 不变量 ADR-008 → ADR-010（实际落档编号）；
+  registry.ts 注释 ADR-009 → ADR-019（仅注释，无逻辑变更）
+- ARCHITECTURE.md 全量同步真实结构：七共享包、Pinia 现状、api-server
+  四模块 + runtimeGuard + 3mb、One Artifact 部署模型、MySQL 方向、测试布局
+- 同轮跨仓修复（digitalscopelab-blog）：/api/health 路由补齐（deploy.sh
+  探活）、frontmatter updatedDate 兼容旧 updated 字段并归一内容

@@ -6,7 +6,7 @@ import { getEnv } from '../../../config/env'
 import { AuthenticationError } from '../../../lib/errors'
 
 /**
- * Provider 选择与生产守卫（R2，ADR-009）。
+ * Provider 选择与生产守卫（R2 实现；决策补录为 ADR-019）。
  *
  * - 环境变量：SMS_PROVIDER / WECHAT_PROVIDER / EMAIL_PROVIDER ∈ {mock, tencent, wechat, disabled}
  * - development/test：默认 mock；staging：默认 mock（显式，供早期联调）；production：默认 disabled
@@ -198,7 +198,7 @@ function randomTicket(bytes = 16): string {
   return randomBytes(bytes).toString('hex')
 }
 
-/* ---------------- 装配（按 env 选择；真实渠道适配位见 ADR-009） ---------------- */
+/* ---------------- 装配（按 env 选择；真实渠道适配位见 ADR-019） ---------------- */
 
 export const mockSms = new MockSmsProvider()
 export const mockEmail = new MockEmailProvider()

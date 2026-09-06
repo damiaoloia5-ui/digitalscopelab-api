@@ -316,7 +316,7 @@ DiagramDocument ──► 自动布局 / 导出
 
 ## 不变量
 
-- DiagramDocument v2：一份 ER 语义数据 + 两种 notation 视图（Relational/Chen 各自布局与视口），语义编辑双向同步，v1 云端数据无损迁移（ADR-008）
+- DiagramDocument v2：一份 ER 语义数据 + 两种 notation 视图（Relational/Chen 各自布局与视口），语义编辑双向同步，v1 云端数据无损迁移（ADR-010）
 - Production 禁止 Mock Provider 静默运行；无 Credentials 时对应登录方式显式 disabled
 - 20GB/1GB 约束不变：不引入 Redis/ES/MQ/K8s/SSR；单 Node 进程 + Nginx 静态
 - 每阶段全门禁（format/lint/typecheck/test/build）失败即停
