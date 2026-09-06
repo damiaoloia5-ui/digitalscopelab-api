@@ -1,0 +1,41 @@
+-- DigitalScopeLab —— MySQL 最小权限账户模板（Ecosystem v1 / Phase 8D）
+-- 由 DBA/运维以管理员执行；密码占位符必须替换为强随机值（openssl rand -base64 24）。
+-- 原则：
+--   * 应用运行禁止使用 root 常驻连接；
+--   * blog 公开读侧只读；写侧（DigitalScope Admin 经 api-server）读写；
+--   * 迁移账号仅部署窗口临时授权或使用独立 migrate 账号。
+-- 本模板为示例，未在任何环境执行（生产由运维执行；执行记录见 Runbook）。
+
+-- 1) Blog 公开阅读端（digitalscopelab-blog，Next.js 服务端只读）
+CREATE USER IF NOT EXISTS 'dsl_blog_ro'@'localhost' IDENTIFIED BY '<REPLACE_ME>';
+GRANT SELECT ON dsl_blog.* TO 'dsl_blog_ro'@'localhost';
+
+-- 2) Blog CMS 写侧（digitalscopelab-platform api-server，modules/blog）
+CREATE USER IF NOT EXISTS 'dsl_blog_rw'@'localhost' IDENTIFIED BY '<REPLACE_ME>';
+GRANT SELECT, INSERT, UPDATE, DELETE ON dsl_blog.* TO 'dsl_blog_rw'@'localhost';
+
+-- 3) Main CMS（digitalscopelab-platform api-server，modules/main-cms）
+CREATE USER IF NOT EXISTS 'dsl_main_rw'@'localhost' IDENTIFIED BY '<REPLACE_ME>';
+GRANT SELECT, INSERT, UPDATE, DELETE ON dsl_main.* TO 'dsl_main_rw'@'localhost';
+
+-- 4) 部署窗口迁移（blog: prisma migrate deploy；用后可 REVOKE 或保留仅部署时使用）
+--    注意：迁移需要 dsl_blog 的 DDL 权限与 shadow 库（migrate dev 场景）；
+--    生产只执行 migrate deploy（不需要 shadow 库）。
+CREATE USER IF NOT EXISTS 'dsl_migrate'@'localhost' IDENTIFIED BY '<REPLACE_ME>';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES,
+  CREATE TEMPORARY TABLES, LOCK TABLES ON dsl_blog.* TO 'dsl_migrate'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES,
+  CREATE TEMPORARY TABLES, LOCK TABLES ON dsl_main.* TO 'dsl_migrate'@'localhost';
+
+-- 5) 备份账号（mysqldump：SELECT + LOCK TABLES + SHOW VIEW + TRIGGER/EVENT 视需要）
+CREATE USER IF NOT EXISTS 'dsl_backup'@'localhost' IDENTIFIED BY '<REPLACE_ME>';
+GRANT SELECT, LOCK TABLES, SHOW VIEW, TRIGGER, EVENT ON dsl_blog.* TO 'dsl_backup'@'localhost';
+GRANT SELECT, LOCK TABLES, SHOW VIEW, TRIGGER, EVENT ON dsl_main.* TO 'dsl_backup'@'localhost';
+
+FLUSH PRIVILEGES;
+
+-- 对应 .env 注入（示例）：
+--   blog 仓库：        DATABASE_URL="mysql://dsl_blog_ro:<REPLACE_ME>@127.0.0.1:3306/dsl_blog"
+--   api-server：      BLOG_DATABASE_URL="mysql://dsl_blog_rw:<REPLACE_ME>@127.0.0.1:3306/dsl_blog"
+--                     MAIN_DATABASE_URL="mysql://dsl_main_rw:<REPLACE_ME>@127.0.0.1:3306/dsl_main"
+--   备份脚本 ~/.my.cnf：[client] user=dsl_backup password=<REPLACE_ME>

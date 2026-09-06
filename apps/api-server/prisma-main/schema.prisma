@@ -45,6 +45,8 @@ model MainService {
   links       String?  @db.Text
   /// 'YYYY-MM'
   since       String?
+  /// 公开可见性（Phase 8C）：PUBLIC 进公开站；HIDDEN 后台保留；INTERNAL 内部记录
+  visibility  String   @default("PUBLIC")
   featured    Boolean  @default(false)
   order       Int      @default(0)
   updatedAt   DateTime @updatedAt
@@ -63,10 +65,11 @@ model MainToolGroup {
 
 /// 工具条目（name 为品牌名，不本地化）
 model MainTool {
-  id       String   @id
-  name     String
-  groupId  String
-  status   String
+  id         String @id
+  name       String
+  groupId    String
+  status     String
+  visibility String @default("PUBLIC")
   tagline  String   @db.Text
   order    Int      @default(0)
   group    MainToolGroup @relation(fields: [groupId], references: [id])

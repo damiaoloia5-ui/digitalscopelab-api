@@ -38,6 +38,7 @@ interface SeedFile {
     featured: boolean
     highlights: LocalizedText[] | null
     since: string | null
+    visibility: 'PUBLIC' | 'HIDDEN' | 'INTERNAL'
     order: number
   }>
   toolGroups: Array<{
@@ -52,6 +53,7 @@ interface SeedFile {
     name: string
     status: string
     tagline: LocalizedText
+    visibility: 'PUBLIC' | 'HIDDEN' | 'INTERNAL'
   }>
   updates: Array<{
     id: string
@@ -84,6 +86,7 @@ async function main(): Promise<void> {
       ...service,
       category: service.category as 'product',
       status: service.status as 'online',
+      visibility: service.visibility,
       order: index + 1,
     })
   }
@@ -97,6 +100,7 @@ async function main(): Promise<void> {
       name: tool.name,
       status: tool.status as 'development',
       tagline: tool.tagline,
+      visibility: tool.visibility,
       order: index + 1,
     })
   }

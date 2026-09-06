@@ -36,6 +36,8 @@ const localizedTextSchema = z.object({
 })
 
 const SERVICE_CATEGORIES = ['product', 'tool', 'service', 'project'] as const
+/** 公开可见性（Phase 8C）：status（交付状态）与 visibility（公开可见性）是两个独立维度 */
+const VISIBILITIES = ['PUBLIC', 'HIDDEN', 'INTERNAL'] as const
 const SERVICE_STATUS = ['online', 'beta', 'development', 'maintenance', 'offline'] as const
 const UPDATE_TYPES = ['release', 'milestone', 'post', 'announcement'] as const
 
@@ -85,7 +87,12 @@ export const serviceInputSchema = z.object({
       changelog: z.string().trim().regex(MAIN_URL_PATTERN).optional(),
     })
     .nullish(),
-  since: z.string().trim().regex(/^\d{4}-\d{2}$/, "since 必须是 'YYYY-MM'").nullish(),
+  since: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}$/, "since 必须是 'YYYY-MM'")
+    .nullish(),
+  visibility: z.enum(VISIBILITIES).default('PUBLIC'),
   featured: z.boolean(),
   order: z.number().int().min(0).max(999),
 })
@@ -113,6 +120,7 @@ export const toolInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   status: z.enum(SERVICE_STATUS),
   tagline: localizedTextSchema,
+  visibility: z.enum(VISIBILITIES).default('PUBLIC'),
   order: z.number().int().min(0).max(999),
 })
 
@@ -182,6 +190,7 @@ export async function upsertService(adminId: string, input: ServiceInput) {
         icon: input.icon ?? null,
         links: input.links ? JSON.stringify(input.links) : null,
         since: input.since ?? null,
+        visibility: input.visibility,
         featured: input.featured,
         order: input.order,
       },
@@ -199,6 +208,7 @@ export async function upsertService(adminId: string, input: ServiceInput) {
         icon: input.icon ?? null,
         links: input.links ? JSON.stringify(input.links) : null,
         since: input.since ?? null,
+        visibility: input.visibility,
         featured: input.featured,
         order: input.order,
       },
@@ -298,6 +308,7 @@ export async function upsertTool(adminId: string, input: ToolInput) {
       name: input.name,
       status: input.status,
       tagline: localizedJson(input.tagline),
+      visibility: input.visibility,
       order: input.order,
     },
     update: {
@@ -305,6 +316,7 @@ export async function upsertTool(adminId: string, input: ToolInput) {
       name: input.name,
       status: input.status,
       tagline: localizedJson(input.tagline),
+      visibility: input.visibility,
       order: input.order,
     },
   })
@@ -388,6 +400,7 @@ export interface MainContentBundle {
     icon: string | null
     links: ServiceLinks | null
     since: string | null
+    visibility: string
     featured: boolean
     order: number
   }>
@@ -398,6 +411,7 @@ export interface MainContentBundle {
     name: string
     status: string
     tagline: LocalizedText
+    visibility: string
     order: number
   }>
   updates: Array<{
@@ -420,9 +434,24 @@ async function validateForPublish(): Promise<MainContentBundle> {
 
   const issues: string[] = []
   if (services.length === 0) issues.push('服务矩阵为空（至少需要 1 条）')
-  const featured = services.filter((service) => service.featured)
+  for (const service of services) {
+    if (service.status === 'development' && service.visibility === 'PUBLIC') {
+      issues.push(
+        `服务 ${service.id} 处于 development 但 visibility=PUBLIC（未上线产品必须 HIDDEN）`,
+      )
+    }
+    if (!VISIBILITIES.includes(service.visibility as (typeof VISIBILITIES)[number])) {
+      issues.push(`服务 ${service.id} visibility 非法：${service.visibility}`)
+    }
+  }
+  for (const tool of tools.tools) {
+    if (tool.status === 'development' && tool.visibility === 'PUBLIC') {
+      issues.push(`工具 ${tool.id} 处于 development 但 visibility=PUBLIC（未上线工具必须 HIDDEN）`)
+    }
+  }
+  const featured = services.filter((service) => service.featured && service.visibility === 'PUBLIC')
   if (featured.length < 1 || featured.length > 3) {
-    issues.push(`featured 数量必须为 1–3，当前 ${featured.length}`)
+    issues.push(`公开可见的 featured 服务数量必须为 1–3，当前 ${featured.length}`)
   }
   for (const service of services) {
     if (!SERVICE_CATEGORIES.includes(service.category as (typeof SERVICE_CATEGORIES)[number])) {
@@ -467,6 +496,7 @@ async function validateForPublish(): Promise<MainContentBundle> {
       icon: service.icon,
       links: service.links,
       since: service.since,
+      visibility: service.visibility,
       featured: service.featured,
       order: service.order,
     })),
@@ -482,6 +512,7 @@ async function validateForPublish(): Promise<MainContentBundle> {
       name: tool.name,
       status: tool.status,
       tagline: tool.tagline,
+      visibility: tool.visibility,
       order: tool.order,
     })),
     updates: updates.map((update) => ({
