@@ -6,7 +6,7 @@ import { getEnv } from '../config/env'
 import { sendSuccess } from '../lib/response'
 import { authRouter } from '../modules/auth/auth.routes'
 import { analyticsRouter } from '../modules/analytics/analytics.routes'
-import { adminRouter } from '../modules/admin/admin.routes'
+import { adminRouter, diagramAdminRouter } from '../modules/admin/admin.routes'
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
@@ -82,9 +82,19 @@ apiV1Router.get('/', (_req, res) => {
       { method: 'GET', path: '/api/v1/admin/users', summary: '用户列表（搜索/分页，脱敏）' },
       { method: 'PATCH', path: '/api/v1/admin/users/:id/status', summary: '封禁/解封用户' },
       { method: 'GET', path: '/api/v1/admin/projects', summary: '全部项目列表' },
-      { method: 'GET', path: '/api/v1/admin/logs', summary: '管理员操作审计' },
+      { method: 'GET', path: '/api/v1/admin/logs', summary: '管理员操作审计（含 product 维度）' },
       { method: 'GET', path: '/api/v1/admin/system', summary: '系统状态（内存/DB）' },
       { method: 'GET/PUT', path: '/api/v1/admin/config', summary: '站点配置 KV' },
+      {
+        method: 'GET',
+        path: '/api/v1/admin/diagram/projects',
+        summary: 'Diagram 产品命名空间：项目列表（与 /admin/projects 同构）',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/admin/diagram/analytics',
+        summary: 'Diagram 产品命名空间：使用统计（与 /admin/analytics 同构）',
+      },
       { method: 'POST', path: '/api/v1/analytics/events', summary: '批量上报使用事件（≤20/次）' },
     ],
   })
@@ -96,4 +106,5 @@ apiV1Router.use('/auth', authRouter)
 apiV1Router.use('/projects', projectsRouter)
 apiV1Router.use('/diagrams', diagramsRouter)
 apiV1Router.use('/admin', adminRouter)
+apiV1Router.use('/admin/diagram', diagramAdminRouter)
 apiV1Router.use('/analytics', analyticsRouter)

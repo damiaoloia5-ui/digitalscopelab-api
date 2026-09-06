@@ -6,6 +6,8 @@ import { getEnv } from '../../config/env'
 import { ConflictError, NotFoundError, ValidationError } from '../../lib/errors'
 import { prisma } from '../../lib/prisma'
 
+import { logAdminAction } from './audit'
+
 /**
  * 管理后台领域服务（P10）：运营数据、用户管理、审计。
  *
@@ -40,6 +42,7 @@ export interface AdminActionLogItem {
   id: string
   adminId: string
   adminName: string | null
+  product: string
   action: string
   targetType: string
   targetId: string | null
@@ -167,13 +170,11 @@ export async function setUserStatus(
     prisma.user.update({ where: { id: userId }, data: { status } }),
     // 封禁即吊销全部会话
     ...(status === 'BANNED' ? [prisma.session.deleteMany({ where: { userId } })] : []),
-    prisma.adminActionLog.create({
-      data: {
-        adminId,
-        action: status === 'BANNED' ? 'user.ban' : 'user.unban',
-        targetType: 'user',
-        targetId: userId,
-      },
+    logAdminAction({
+      adminId,
+      action: status === 'BANNED' ? 'user.ban' : 'user.unban',
+      targetType: 'user',
+      targetId: userId,
     }),
   ])
 
@@ -226,6 +227,7 @@ export async function listActionLogs(limit: number): Promise<AdminActionLogItem[
     id: record.id,
     adminId: record.adminId,
     adminName: adminNames.get(record.adminId) ?? null,
+    product: record.product,
     action: record.action,
     targetType: record.targetType,
     targetId: record.targetId,
@@ -299,13 +301,11 @@ export async function setConfig(
       create: { key, value: parsed.data },
     })
   }
-  await prisma.adminActionLog.create({
-    data: {
-      adminId,
-      action: 'config.update',
-      targetType: 'config',
-      detail: JSON.stringify(Object.keys(entries)),
-    },
+  await logAdminAction({
+    adminId,
+    action: 'config.update',
+    targetType: 'config',
+    detail: { keys: Object.keys(entries) },
   })
   return getConfig()
 }

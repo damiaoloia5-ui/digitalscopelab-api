@@ -224,6 +224,8 @@ export interface AdminActionLogItem {
   id: string
   adminId: string
   adminName: string | null
+  /** 操作归属产品：platform / diagram / blog / main */
+  product: string
   action: string
   targetType: string
   targetId: string | null

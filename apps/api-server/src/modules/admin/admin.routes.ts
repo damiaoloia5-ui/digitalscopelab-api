@@ -135,3 +135,41 @@ adminRouter.put('/config', validate({ body: configSchema }), async (req, res, ne
     next(error)
   }
 })
+
+/**
+ * /api/v1/admin/diagram/*（Phase 2 产品命名空间别名）：
+ * 与 /api/v1/admin/{projects,analytics} 完全同构，供 admin-web Diagram 模块的
+ * 数据访问层使用；旧路径长期保留（兼容契约，ADR-022 Phase 2）。
+ */
+export const diagramAdminRouter = Router()
+diagramAdminRouter.use(requireAdmin())
+diagramAdminRouter.use((_req, res, next) => {
+  res.set('Cache-Control', 'no-store')
+  next()
+})
+
+diagramAdminRouter.get(
+  '/projects',
+  validate({ query: pageQuerySchema }),
+  async (req, res, next) => {
+    try {
+      const query = req.validated?.query as { page: number; pageSize: number }
+      sendSuccess(res, await listProjects(query))
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+diagramAdminRouter.get(
+  '/analytics',
+  validate({ query: z.object({ days: z.coerce.number().int().min(1).max(90).default(14) }) }),
+  async (req, res, next) => {
+    try {
+      const { days } = req.validated?.query as { days: number }
+      sendSuccess(res, await aggregateEvents(days))
+    } catch (error) {
+      next(error)
+    }
+  },
+)
