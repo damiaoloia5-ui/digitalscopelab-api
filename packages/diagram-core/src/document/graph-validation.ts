@@ -1,4 +1,11 @@
 import type { GraphSemanticModel, GraphDiagramType } from './graph'
+import {
+  validateActivity,
+  validateArchitecture,
+  validateDfd,
+  validateFunctionalModule,
+  validateUseCase,
+} from './diagram-types-extra'
 
 /**
  * 图种级领域校验（F1）。
@@ -25,6 +32,16 @@ export function validateGraphDiagram(input: GraphValidationInput): GraphIssue[] 
   switch (input.diagramType) {
     case 'UML_CLASS':
       return validateClass(input.semantic)
+    case 'UML_USE_CASE':
+      return validateUseCase(input.semantic)
+    case 'UML_ACTIVITY':
+      return validateActivity(input.semantic)
+    case 'DFD':
+      return validateDfd(input.semantic)
+    case 'ARCHITECTURE':
+      return validateArchitecture(input.semantic)
+    case 'FUNCTIONAL_MODULE':
+      return validateFunctionalModule(input.semantic)
     default:
       return validateFlowchart(input.semantic)
   }
@@ -142,7 +159,7 @@ function validateFlowchart(semantic: GraphSemanticModel): GraphIssue[] {
   return issues
 }
 
-function hasConnectionCycle(semantic: GraphSemanticModel, kind: string): boolean {
+export function hasConnectionCycle(semantic: GraphSemanticModel, kind: string): boolean {
   const edges = semantic.connections
     .filter((connection) => connection.kind === kind)
     .map((connection) => [connection.sourceElementId, connection.targetElementId] as const)

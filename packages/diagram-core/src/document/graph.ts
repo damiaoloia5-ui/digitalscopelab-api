@@ -1,5 +1,18 @@
 import { z } from 'zod'
 
+import {
+  activityConnectionDataSchema,
+  activityElementDataSchema,
+  architectureConnectionDataSchema,
+  architectureElementDataSchema,
+  dfdConnectionDataSchema,
+  dfdElementDataSchema,
+  functionalModuleConnectionDataSchema,
+  functionalModuleElementDataSchema,
+  useCaseConnectionDataSchema,
+  useCaseElementDataSchema,
+} from './diagram-types-extra'
+
 import type { SequenceSemanticModel } from './sequence'
 import type { DiagramDocumentV2, ErSemanticModel } from './semantics'
 
@@ -12,11 +25,29 @@ import type { DiagramDocumentV2, ErSemanticModel } from './semantics'
 
 /* ---------------- 图种与元素种类注册表 ---------------- */
 
-export const DIAGRAM_TYPES = ['ER', 'UML_CLASS', 'UML_SEQUENCE', 'FLOWCHART'] as const
+export const DIAGRAM_TYPES = [
+  'ER',
+  'UML_CLASS',
+  'UML_SEQUENCE',
+  'UML_USE_CASE',
+  'UML_ACTIVITY',
+  'FLOWCHART',
+  'DFD',
+  'ARCHITECTURE',
+  'FUNCTIONAL_MODULE',
+] as const
 export type DiagramType = (typeof DIAGRAM_TYPES)[number]
 
 /** 使用通用图形平台的图种（UML_SEQUENCE 自 C3 起使用专用语义模型，不在此列） */
-export const GRAPH_DIAGRAM_TYPES = ['UML_CLASS', 'FLOWCHART'] as const
+export const GRAPH_DIAGRAM_TYPES = [
+  'UML_CLASS',
+  'UML_USE_CASE',
+  'UML_ACTIVITY',
+  'FLOWCHART',
+  'DFD',
+  'ARCHITECTURE',
+  'FUNCTIONAL_MODULE',
+] as const
 export type GraphDiagramType = (typeof GRAPH_DIAGRAM_TYPES)[number]
 
 /** UML 类图元素种类 */
@@ -141,11 +172,21 @@ export type FlowchartConnectionData = z.infer<typeof flowchartConnectionDataSche
 const ELEMENT_DATA_SCHEMAS: Record<GraphDiagramType, z.ZodTypeAny> = {
   UML_CLASS: classElementDataSchema,
   FLOWCHART: flowchartElementDataSchema,
+  UML_USE_CASE: useCaseElementDataSchema,
+  UML_ACTIVITY: activityElementDataSchema,
+  DFD: dfdElementDataSchema,
+  ARCHITECTURE: architectureElementDataSchema,
+  FUNCTIONAL_MODULE: functionalModuleElementDataSchema,
 }
 
 const CONNECTION_DATA_SCHEMAS: Record<GraphDiagramType, z.ZodTypeAny> = {
   UML_CLASS: classConnectionDataSchema,
   FLOWCHART: flowchartConnectionDataSchema,
+  UML_USE_CASE: useCaseConnectionDataSchema,
+  UML_ACTIVITY: activityConnectionDataSchema,
+  DFD: dfdConnectionDataSchema,
+  ARCHITECTURE: architectureConnectionDataSchema,
+  FUNCTIONAL_MODULE: functionalModuleConnectionDataSchema,
 }
 
 export const graphElementSchema = z
@@ -239,6 +280,41 @@ export function elementDataSchemaFor(diagramType: GraphDiagramType): z.ZodTypeAn
 export function connectionDataSchemaFor(diagramType: GraphDiagramType): z.ZodTypeAny {
   return CONNECTION_DATA_SCHEMAS[diagramType] as z.ZodTypeAny
 }
+
+/* ---------------- 五新图种（C4–C8，ADR-017） ---------------- */
+
+export {
+  ACTIVITY_CONNECTION_KINDS,
+  ACTIVITY_ELEMENT_KINDS,
+  ARCHITECTURE_CONNECTION_KINDS,
+  ARCHITECTURE_ELEMENT_KINDS,
+  DFD_CONNECTION_KINDS,
+  DFD_ELEMENT_KINDS,
+  FUNCTIONAL_MODULE_CONNECTION_KINDS,
+  FUNCTIONAL_MODULE_ELEMENT_KINDS,
+  USE_CASE_CONNECTION_KINDS,
+  USE_CASE_ELEMENT_KINDS,
+  activityConnectionDataSchema,
+  activityElementDataSchema,
+  architectureConnectionDataSchema,
+  architectureElementDataSchema,
+  dfdConnectionDataSchema,
+  dfdElementDataSchema,
+  functionalModuleConnectionDataSchema,
+  functionalModuleElementDataSchema,
+  sampleActivitySemantic,
+  sampleArchitectureSemantic,
+  sampleDfdSemantic,
+  sampleFunctionalModuleSemantic,
+  sampleUseCaseSemantic,
+  useCaseConnectionDataSchema,
+  useCaseElementDataSchema,
+  validateActivity,
+  validateArchitecture,
+  validateDfd,
+  validateFunctionalModule,
+  validateUseCase,
+} from './diagram-types-extra'
 
 /* ---------------- 每图种校验 ---------------- */
 

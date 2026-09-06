@@ -12,6 +12,38 @@ import {
   FLOWCHART_CONNECTION_KIND_SET,
   FLOWCHART_ELEMENT_KIND_SET,
 } from './graph-schema'
+import {
+  ACTIVITY_CONNECTION_KINDS,
+  ACTIVITY_ELEMENT_KINDS,
+  ARCHITECTURE_CONNECTION_KINDS,
+  ARCHITECTURE_ELEMENT_KINDS,
+  DFD_CONNECTION_KINDS,
+  DFD_ELEMENT_KINDS,
+  FUNCTIONAL_MODULE_CONNECTION_KINDS,
+  FUNCTIONAL_MODULE_ELEMENT_KINDS,
+  USE_CASE_CONNECTION_KINDS,
+  USE_CASE_ELEMENT_KINDS,
+} from './diagram-types-extra'
+
+const ELEMENT_KIND_SETS = {
+  UML_CLASS: CLASS_ELEMENT_KIND_SET,
+  FLOWCHART: FLOWCHART_ELEMENT_KIND_SET,
+  UML_USE_CASE: new Set<string>(USE_CASE_ELEMENT_KINDS),
+  UML_ACTIVITY: new Set<string>(ACTIVITY_ELEMENT_KINDS),
+  DFD: new Set<string>(DFD_ELEMENT_KINDS),
+  ARCHITECTURE: new Set<string>(ARCHITECTURE_ELEMENT_KINDS),
+  FUNCTIONAL_MODULE: new Set<string>(FUNCTIONAL_MODULE_ELEMENT_KINDS),
+} as const
+
+const CONNECTION_KIND_SETS = {
+  UML_CLASS: CLASS_CONNECTION_KIND_SET,
+  FLOWCHART: FLOWCHART_CONNECTION_KIND_SET,
+  UML_USE_CASE: new Set<string>(USE_CASE_CONNECTION_KINDS),
+  UML_ACTIVITY: new Set<string>(ACTIVITY_CONNECTION_KINDS),
+  DFD: new Set<string>(DFD_CONNECTION_KINDS),
+  ARCHITECTURE: new Set<string>(ARCHITECTURE_CONNECTION_KINDS),
+  FUNCTIONAL_MODULE: new Set<string>(FUNCTIONAL_MODULE_CONNECTION_KINDS),
+} as const
 import type { DiagramDocumentV2, ErDocumentV2 } from './semantics'
 import type { DiagramDocumentLegacy as DiagramDocumentV1 } from './types'
 import { CURRENT_DOCUMENT_VERSION, DocumentValidationError } from './types'
@@ -121,6 +153,8 @@ const documentV2BaseSchema = z
       createdAt: z.string().min(1),
       updatedAt: z.string().min(1),
       source: z.enum(['sql-import', 'manual', 'import', 'cloud', 'migration']),
+      /** DFD 层级（Context/0/1/2…；仅 DFD 文档使用） */
+      dfdLevel: z.number().int().min(0).max(9).optional(),
     }),
   })
   .superRefine((value, ctx) => {
@@ -238,7 +272,14 @@ export type DocumentV2Input = z.infer<typeof documentV2Schema>
 
 /** 图种分支校验：kind 白名单 + 元素/连线 id 唯一 + 引用存在 */
 function validateGraphSemanticInContext(
-  diagramType: 'UML_CLASS' | 'FLOWCHART',
+  diagramType:
+    | 'UML_CLASS'
+    | 'UML_USE_CASE'
+    | 'UML_ACTIVITY'
+    | 'FLOWCHART'
+    | 'DFD'
+    | 'ARCHITECTURE'
+    | 'FUNCTIONAL_MODULE',
   semanticRaw: unknown,
   ctx: z.RefinementCtx,
 ): void {
@@ -263,9 +304,8 @@ function validateGraphSemanticInContext(
     return
   }
 
-  const kindSet = diagramType === 'UML_CLASS' ? CLASS_ELEMENT_KIND_SET : FLOWCHART_ELEMENT_KIND_SET
-  const connectionKindSet =
-    diagramType === 'UML_CLASS' ? CLASS_CONNECTION_KIND_SET : FLOWCHART_CONNECTION_KIND_SET
+  const kindSet = ELEMENT_KIND_SETS[diagramType]
+  const connectionKindSet = CONNECTION_KIND_SETS[diagramType]
 
   const elementIds = new Set<string>()
   semantic.elements?.forEach((element, index) => {

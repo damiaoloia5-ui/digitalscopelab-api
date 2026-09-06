@@ -116,6 +116,8 @@ export interface DiagramDocumentV2Metadata {
   createdAt: string
   updatedAt: string
   source: 'sql-import' | 'manual' | 'import' | 'cloud' | 'migration'
+  /** DFD 层级（Context/0/1/2…；仅 DFD 文档使用） */
+  dfdLevel?: number
 }
 
 /** 语义判别联合：ER（实体/字段/关系）/ 通用图形（元素/连线）/ 时序专用（参与者/消息/激活/片段） */

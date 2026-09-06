@@ -13,6 +13,11 @@ import type { GraphDocumentV2, SequenceDocumentV2 } from './semantics'
 const TYPE_DEFAULTS: Record<GraphDiagramType, { name: string; direction: 'LR' | 'TB' }> = {
   UML_CLASS: { name: '未命名类图', direction: 'TB' },
   FLOWCHART: { name: '未命名流程图', direction: 'TB' },
+  UML_USE_CASE: { name: '未命名用例图', direction: 'TB' },
+  UML_ACTIVITY: { name: '未命名活动图', direction: 'TB' },
+  DFD: { name: '未命名数据流图', direction: 'LR' },
+  ARCHITECTURE: { name: '未命名架构图', direction: 'LR' },
+  FUNCTIONAL_MODULE: { name: '未命名功能结构图', direction: 'TB' },
 }
 
 export interface CreateGraphDocumentOptions {
