@@ -1,5 +1,7 @@
 import { createHmac } from 'node:crypto'
 
+import { pinyin } from 'pinyin-pro'
+
 import { getEnv } from '../../config/env'
 import { logger } from '../../lib/logger'
 
@@ -585,7 +587,14 @@ export async function listBlogSeries(): Promise<BlogSeriesItem[]> {
   const blog = getBlogPrisma()
   const series = await blog.series.findMany({
     orderBy: { updatedAt: 'desc' },
-    include: { items: { include: { post: { select: { status: true } } } } },
+    include: {
+      items: {
+        orderBy: { order: 'asc' },
+        include: {
+          post: { select: { id: true, title: true, status: true, updatedAt: true } },
+        },
+      },
+    },
   })
   return series.map((entry) => ({
     id: entry.id,
@@ -595,6 +604,13 @@ export async function listBlogSeries(): Promise<BlogSeriesItem[]> {
     total: entry.total,
     publishedCount: entry.items.filter((item) => item.post.status === 'PUBLISHED').length,
     updatedAt: entry.updatedAt.toISOString(),
+    chapters: entry.items.map((item) => ({
+      postId: item.post.id,
+      title: item.post.title,
+      order: item.order,
+      status: item.post.status as BlogPostStatus,
+      updatedAt: item.post.updatedAt.toISOString(),
+    })),
   }))
 }
 
@@ -731,4 +747,98 @@ export async function updateBlogTaxonomy(
       targetId: id,
     })
   }
+}
+
+/* ---------------- Taxonomy 扩展（Blog Authoring v1 Phase H） ---------------- */
+
+/** 标签 slug：latin 直接 slugify；纯中文名回退拼音（与文章 slug 建议同口径） */
+function tagSlugOf(name: string): string {
+  const direct = slugify(name)
+  if (direct.length > 0) return direct
+  return slugify(
+    pinyin(name, { toneType: 'none', type: 'string', nonZh: 'consecutive' }).replace(/\s+/g, '-'),
+  )
+}
+
+/** 显式创建标签（此前标签仅随文章保存隐式创建） */
+export async function createBlogTag(
+  adminId: string,
+  input: { name: string; description?: string | null },
+): Promise<void> {
+  const blog = getBlogPrisma()
+  const name = input.name.trim()
+  if (name.length === 0) throw new ValidationError('标签名不能为空')
+  const slug = tagSlugOf(name)
+  if (slug.length === 0) throw new ValidationError('无法从标签名推导 slug，请显式填写')
+
+  const tag = await blog.tag
+    .create({ data: { name, slug, description: input.description ?? null } })
+    .catch(mapSlugConflict(`标签 slug 已被占用：${slug}`))
+  await logAdminAction({
+    adminId,
+    product: 'blog',
+    action: 'blog.tag.create',
+    targetType: 'blog.tag',
+    targetId: tag.id,
+    detail: { slug },
+  })
+}
+
+/**
+ * 合并标签（Phase H）：from 的全部文章引用改挂 to（同文章重复引用去重保序），
+ * 随后删除 from。事务保证 引用迁移 + 旧标签删除 原子完成。
+ */
+export async function mergeBlogTags(
+  adminId: string,
+  input: { fromId: string; toId: string },
+): Promise<{ movedPosts: number }> {
+  const blog = getBlogPrisma()
+  if (input.fromId === input.toId) throw new ValidationError('源标签与目标标签不能相同')
+
+  const [from, to] = await Promise.all([
+    blog.tag.findUnique({ where: { id: input.fromId } }),
+    blog.tag.findUnique({ where: { id: input.toId } }),
+  ])
+  if (from === null) throw new NotFoundError('源标签不存在')
+  if (to === null) throw new NotFoundError('目标标签不存在')
+
+  const movedPosts = await blog.$transaction(async (tx) => {
+    // 1) 找出仅挂在 from 上的文章（同时挂两个标签的文章稍后直接删 from 引用即可）
+    const fromLinks = await tx.postTag.findMany({
+      where: { tagId: from.id },
+      include: { post: { select: { id: true } } },
+    })
+    const postIdsWithTo = new Set(
+      (
+        await tx.postTag.findMany({
+          where: { tagId: to.id },
+          select: { postId: true },
+        })
+      ).map((link) => link.postId),
+    )
+    const movable = fromLinks.filter((link) => !postIdsWithTo.has(link.post.id))
+
+    // 2) 迁移可移动引用：占位 order 保持原值（去重后与 to 既有引用可能撞 order，
+    //    仅为展示排序，无唯一约束，不影响正确性）
+    if (movable.length > 0) {
+      await tx.postTag.createMany({
+        data: movable.map((link) => ({ postId: link.postId, tagId: to.id, order: link.order })),
+      })
+    }
+
+    // 3) 删除 from 的全部引用与标签本体
+    await tx.postTag.deleteMany({ where: { tagId: from.id } })
+    await tx.tag.delete({ where: { id: from.id } })
+    return movable.length
+  })
+
+  await logAdminAction({
+    adminId,
+    product: 'blog',
+    action: 'blog.taxonomy.merge',
+    targetType: 'blog.tag',
+    targetId: to.id,
+    detail: { from: from.slug, to: to.slug, movedPosts },
+  })
+  return { movedPosts }
 }

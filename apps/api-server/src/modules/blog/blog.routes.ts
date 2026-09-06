@@ -7,12 +7,14 @@ import { validate } from '../../middleware/validate'
 import {
   createBlogPost,
   createBlogSeries,
+  createBlogTag,
   getBlogOverview,
   getBlogPost,
   previewBlogPost,
   listBlogPosts,
   listBlogSeries,
   listBlogTaxonomy,
+  mergeBlogTags,
   publishBlogPost,
   unpublishBlogPost,
   updateBlogPost,
@@ -74,6 +76,16 @@ const taxonomyUpdateSchema = z.object({
   name: z.string().trim().min(1).max(60).optional(),
   description: z.string().max(500).nullable().optional(),
   order: z.number().int().min(0).max(999).optional(),
+})
+
+const tagCreateSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  description: z.string().max(500).nullable().optional(),
+})
+
+const tagMergeSchema = z.object({
+  fromId: z.string().trim().min(1).max(40),
+  toId: z.string().trim().min(1).max(40),
 })
 
 export const blogAdminRouter = Router()
@@ -200,6 +212,36 @@ blogAdminRouter.get('/taxonomy', async (_req, res, next) => {
     next(error)
   }
 })
+
+// Blog Authoring v1 Phase H：标签显式创建（须先于 PATCH /:kind/:id 注册，路径不冲突）
+blogAdminRouter.post(
+  '/taxonomy/tags',
+  validate({ body: tagCreateSchema }),
+  async (req, res, next) => {
+    try {
+      const input = req.validated?.body as { name: string; description?: string | null }
+      await createBlogTag(currentUser(req).id, input)
+      sendSuccess(res, await listBlogTaxonomy())
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+// Blog Authoring v1 Phase H：标签合并（事务迁移引用 + 删除源标签）
+blogAdminRouter.post(
+  '/taxonomy/tags/merge',
+  validate({ body: tagMergeSchema }),
+  async (req, res, next) => {
+    try {
+      const input = req.validated?.body as { fromId: string; toId: string }
+      const result = await mergeBlogTags(currentUser(req).id, input)
+      sendSuccess(res, { ...result, taxonomy: await listBlogTaxonomy() })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
 
 blogAdminRouter.patch(
   '/taxonomy/:kind/:id',

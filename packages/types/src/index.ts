@@ -276,6 +276,15 @@ export interface BlogPostDetail extends BlogPostListItem {
   releaseUrl: string | null
 }
 
+/** 系列章节条目（Blog Authoring v1 Phase H：Series Workspace 章节列表/拖拽排序） */
+export interface BlogSeriesChapterItem {
+  postId: string
+  title: string
+  order: number
+  status: BlogPostStatus
+  updatedAt: string
+}
+
 export interface BlogSeriesItem {
   id: string
   title: string
@@ -284,6 +293,8 @@ export interface BlogSeriesItem {
   total: number
   publishedCount: number
   updatedAt: string
+  /** 章节（按 order 升序）；Blog Authoring v1 起返回，旧消费方可忽略 */
+  chapters?: BlogSeriesChapterItem[]
 }
 
 export interface BlogCategoryItem {

@@ -206,3 +206,121 @@ describe('Blog 总览与分类体系', () => {
     expect(bad.status).toBe(400)
   })
 })
+
+describe('Blog Taxonomy 扩展（Authoring v1 Phase H）', () => {
+  it('标签显式创建：成功、slug 冲突 409、空名 400', async () => {
+    const cookie = await loginAdmin('13822220206')
+
+    const created = await request(app)
+      .post('/api/v1/admin/blog/taxonomy/tags')
+      .set('Cookie', cookie)
+      .send({ name: '性能优化' })
+    expect(created.status).toBe(200)
+    const tags = (created.body.data as { tags: Array<{ name: string; postCount: number }> }).tags
+    expect(tags.some((tag) => tag.name === '性能优化')).toBe(true)
+
+    const dup = await request(app)
+      .post('/api/v1/admin/blog/taxonomy/tags')
+      .set('Cookie', cookie)
+      .send({ name: '性能优化' })
+    expect(dup.status).toBe(409)
+
+    const empty = await request(app)
+      .post('/api/v1/admin/blog/taxonomy/tags')
+      .set('Cookie', cookie)
+      .send({ name: '   ' })
+    expect(empty.status).toBe(400)
+  })
+
+  it('标签合并：迁移引用、去重、删除源标签、写审计', async () => {
+    const cookie = await loginAdmin('13822220207')
+
+    const postA = await request(app)
+      .post('/api/v1/admin/blog/posts')
+      .set('Cookie', cookie)
+      .send({ title: '文章 A', slug: 'merge-post-a', tagNames: ['vue'] })
+    expect(postA.status).toBe(200)
+    const postB = await request(app)
+      .post('/api/v1/admin/blog/posts')
+      .set('Cookie', cookie)
+      .send({ title: '文章 B', slug: 'merge-post-b', tagNames: ['vue', '前端'] })
+    expect(postB.status).toBe(200)
+
+    const taxonomyBefore = await request(app)
+      .get('/api/v1/admin/blog/taxonomy')
+      .set('Cookie', cookie)
+    const tagsBefore = (taxonomyBefore.body.data as { tags: Array<{ id: string; name: string }> })
+      .tags
+    const vue = tagsBefore.find((tag) => tag.name === 'vue')
+    const target = tagsBefore.find((tag) => tag.name === '前端')
+    expect(vue).toBeDefined()
+    expect(target).toBeDefined()
+
+    const merged = await request(app)
+      .post('/api/v1/admin/blog/taxonomy/tags/merge')
+      .set('Cookie', cookie)
+      .send({ fromId: vue!.id, toId: target!.id })
+    expect(merged.status).toBe(200)
+    expect((merged.body.data as { movedPosts: number }).movedPosts).toBe(1)
+
+    // 源标签已删除；文章 A 现挂「前端」；文章 B 不出现重复引用
+    const tagsAfter = (
+      merged.body.data as {
+        taxonomy: { tags: Array<{ name: string; postCount: number }> }
+      }
+    ).taxonomy.tags
+    expect(tagsAfter.some((tag) => tag.name === 'vue')).toBe(false)
+    const frontend = tagsAfter.find((tag) => tag.name === '前端')
+    expect(frontend?.postCount).toBe(2)
+    const linkCount = await blog.postTag.count({ where: { tagId: target!.id } })
+    expect(linkCount).toBe(2)
+
+    const logs = await prisma.adminActionLog.findMany({
+      where: { product: 'blog', action: 'blog.taxonomy.merge' },
+    })
+    expect(logs.length).toBe(1)
+
+    // 自合并 → 400；不存在的标签 → 404
+    const self = await request(app)
+      .post('/api/v1/admin/blog/taxonomy/tags/merge')
+      .set('Cookie', cookie)
+      .send({ fromId: target!.id, toId: target!.id })
+    expect(self.status).toBe(400)
+    const missing = await request(app)
+      .post('/api/v1/admin/blog/taxonomy/tags/merge')
+      .set('Cookie', cookie)
+      .send({ fromId: 'nonexistent', toId: target!.id })
+    expect(missing.status).toBe(404)
+  })
+
+  it('系列列表返回章节（order 升序 + 状态）', async () => {
+    const cookie = await loginAdmin('13822220208')
+
+    await request(app)
+      .post('/api/v1/admin/blog/series')
+      .set('Cookie', cookie)
+      .send({ title: '章节系列', slug: 'chapter-series', total: 5 })
+    const first = await request(app)
+      .post('/api/v1/admin/blog/posts')
+      .set('Cookie', cookie)
+      .send({ title: '第 2 章', slug: 'chapter-2', seriesSlug: 'chapter-series', seriesOrder: 2 })
+    expect(first.status).toBe(200)
+    await request(app)
+      .post('/api/v1/admin/blog/posts')
+      .set('Cookie', cookie)
+      .send({ title: '第 1 章', slug: 'chapter-1', seriesSlug: 'chapter-series', seriesOrder: 1 })
+
+    const list = await request(app).get('/api/v1/admin/blog/series').set('Cookie', cookie)
+    expect(list.status).toBe(200)
+    const series = (
+      list.body.data as {
+        items: Array<{
+          slug: string
+          chapters?: Array<{ title: string; order: number; status: string }>
+        }>
+      }
+    ).items.find((entry) => entry.slug === 'chapter-series')
+    expect(series?.chapters?.map((chapter) => chapter.order)).toEqual([1, 2])
+    expect(series?.chapters?.[0]?.status).toBe('DRAFT')
+  })
+})
