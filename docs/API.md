@@ -107,7 +107,7 @@
 
 - **限流**：全局限流，窗口与阈值由 `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX` 控制（默认 60s / 300 次），超限返回 429 + `Retry-After`
 - **CORS**：仅允许 `CORS_ORIGINS` 白名单来源；staging / production 未配置白名单时服务拒绝启动
-- **请求体**：仅接受 `application/json`，上限 `BODY_LIMIT`（默认 1mb）
+- **请求体**：仅接受 `application/json`，上限 `BODY_LIMIT`（默认 3mb；三层链 Nginx 3m ≥ Express 3mb ≥ 业务文档 2MiB）
 - **安全头**：Helmet 默认策略（含 `X-Content-Type-Options`、HSTS 前置配置等）
 
 ## 扩展约定

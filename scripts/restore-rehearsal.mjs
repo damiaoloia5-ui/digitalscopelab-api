@@ -29,8 +29,20 @@ if (latest === undefined) {
 const workDir = mkdtempSync(path.join(tmpdir(), 'dsl-restore-'))
 const restoredDb = path.join(workDir, 'restored.db')
 
-const require = createRequire(path.resolve('apps/api-server/package.json'))
-const { PrismaClient } = require('@prisma/client')
+// @prisma/client 解析（双布局）：Release 工件 = <bundle>/api-server/node_modules；
+// 仓库 = apps/api-server/node_modules。禁止假设仓库原始路径。
+function resolvePrismaClient() {
+  const candidates = [
+    path.resolve('api-server/node_modules/@prisma/client'),
+    path.resolve('apps/api-server/node_modules/@prisma/client'),
+    path.resolve('node_modules/@prisma/client'),
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return createRequire(path.join(candidate, 'noop.js'))
+  }
+  return createRequire(path.resolve('package.json'))
+}
+const { PrismaClient } = resolvePrismaClient()('@prisma/client')
 
 try {
   writeFileSync(restoredDb, gunzipSync(readFileSync(path.join(backupDir, latest))))

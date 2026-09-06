@@ -38,14 +38,6 @@ function sampleDisk() {
   }
 }
 
-function sampleMemory() {
-  const usage = process.memoryUsage()
-  return {
-    rssMb: Math.round(usage.rss / 1024 / 1024),
-    heapUsedMb: Math.round(usage.heapUsed / 1024 / 1024),
-  }
-}
-
 const [liveness, readiness, disk] = await Promise.all([
   probe('/health'),
   probe('/health/ready'),
@@ -61,7 +53,9 @@ const result = {
     status: readiness.status,
     database: readiness.body?.data?.checks?.database ?? null,
   },
-  host: { disk, memory: sampleMemory(), pid: process.pid },
+  // memory 刻意不报告：本 CLI 的 process.memoryUsage() 是自身内存而非 API 进程
+  // （API 进程 RSS 见 PM2 jlist / 管理后台系统信息）
+  host: { disk, pid: process.pid },
   healthy: liveness.ok && readiness.ok,
 }
 

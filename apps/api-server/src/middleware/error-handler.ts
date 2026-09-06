@@ -2,7 +2,7 @@ import type { ErrorRequestHandler } from 'express'
 import { ZodError } from 'zod'
 
 import { getEnv } from '../config/env'
-import { AppError, InternalServerError, ValidationError } from '../lib/errors'
+import { PayloadTooLargeError, AppError, InternalServerError, ValidationError } from '../lib/errors'
 import { logger } from '../lib/logger'
 import { sendFailure } from '../lib/response'
 
@@ -69,6 +69,23 @@ function normalizeError(error: unknown): AppError {
   // express.json() 对非法 JSON 抛出的 SyntaxError
   if (error instanceof SyntaxError && 'body' in error) {
     return new ValidationError('请求体不是合法的 JSON')
+  }
+
+  // body-parser 的 HTTP 错误（如 PayloadTooLargeError.status=413 / entity.too.large）：
+  // 尊重其 4xx 状态而不是误报 500（G2 冒烟发现）
+  if (
+    error !== null &&
+    typeof error === 'object' &&
+    typeof (error as { status?: unknown }).status === 'number'
+  ) {
+    const status = (error as { status: number }).status
+    if (status >= 400 && status < 500) {
+      const type = (error as { type?: unknown }).type
+      if (status === 413 || type === 'entity.too.large') {
+        return new PayloadTooLargeError()
+      }
+      return new ValidationError(error instanceof Error ? error.message : `HTTP ${status}`)
+    }
   }
 
   return new InternalServerError(error instanceof Error ? error.message : String(error))

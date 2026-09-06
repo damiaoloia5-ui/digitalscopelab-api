@@ -163,6 +163,9 @@ server {
     listen 443 ssl http2;
     server_name api.digitalscopelab.com;
 
+    # 请求体上限（三层链：Nginx 3m >= Express BODY_LIMIT 3mb >= 业务文档 2MiB）
+    client_max_body_size 3m;
+
     # ssl_certificate     /etc/letsencrypt/live/api.digitalscopelab.com/fullchain.pem;
     # ssl_certificate_key /etc/letsencrypt/live/api.digitalscopelab.com/privkey.pem;
 

@@ -36,6 +36,12 @@ export class AppError extends Error {
   }
 }
 
+export class PayloadTooLargeError extends AppError {
+  constructor(message = '请求体超过大小上限（BODY_LIMIT）', options: AppErrorOptions = {}) {
+    super(API_ERROR_CODES.VALIDATION_ERROR, message, 413, true, options)
+  }
+}
+
 export class ValidationError extends AppError {
   constructor(message = '请求参数校验失败', options: AppErrorOptions = {}) {
     super(API_ERROR_CODES.VALIDATION_ERROR, message, 400, true, options)
