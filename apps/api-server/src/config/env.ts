@@ -36,6 +36,12 @@ export interface EnvConfig {
   /** 验证码哈希胡椒；staging / production 必须为 16 位以上的真实随机值 */
   authPepper: string
   sessionTtlHours: number
+  /**
+   * Blog CMS 写侧 MySQL 连接串（Ecosystem v1 / Phase 3）。
+   * 可选：未配置时 Blog 管理端点返回明确的服务未配置错误（503），
+   * 不影响 Diagram 主服务（模块边界，ADR-022）。
+   */
+  blogDatabaseUrl: string | null
 }
 
 export class EnvValidationError extends Error {
@@ -85,6 +91,7 @@ const envSchema = z.object({
     .min(1)
     .max(24 * 90)
     .default(24 * 30),
+  BLOG_DATABASE_URL: z.string().optional(),
 })
 
 export function parseAndValidateEnv(raw: Record<string, string | undefined>): EnvConfig {
@@ -134,6 +141,7 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     enableStackLogs: value.NODE_ENV === 'development' || value.STACK_IN_LOGS,
     authPepper: value.AUTH_PEPPER,
     sessionTtlHours: value.SESSION_TTL_HOURS,
+    blogDatabaseUrl: value.BLOG_DATABASE_URL ?? null,
   }
 }
 

@@ -7,6 +7,7 @@ import { sendSuccess } from '../lib/response'
 import { authRouter } from '../modules/auth/auth.routes'
 import { analyticsRouter } from '../modules/analytics/analytics.routes'
 import { adminRouter, diagramAdminRouter } from '../modules/admin/admin.routes'
+import { blogAdminRouter } from '../modules/blog/blog.routes'
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
@@ -95,6 +96,41 @@ apiV1Router.get('/', (_req, res) => {
         path: '/api/v1/admin/diagram/analytics',
         summary: 'Diagram 产品命名空间：使用统计（与 /admin/analytics 同构）',
       },
+      {
+        method: 'GET',
+        path: '/api/v1/admin/blog/overview',
+        summary: 'Blog CMS：内容总览（未配置 BLOG_DATABASE_URL 时 503）',
+      },
+      {
+        method: 'GET/POST',
+        path: '/api/v1/admin/blog/posts',
+        summary: 'Blog CMS：文章列表（筛选/分页）/ 新建草稿',
+      },
+      {
+        method: 'GET/PATCH',
+        path: '/api/v1/admin/blog/posts/:id',
+        summary: 'Blog CMS：文章详情 / 更新（元数据 + Markdown 源文）',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/admin/blog/posts/:id/publish',
+        summary: 'Blog CMS：发布（快照 Revision + 置 PUBLISHED）',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/admin/blog/posts/:id/unpublish',
+        summary: 'Blog CMS：下线（PUBLISHED → DRAFT）',
+      },
+      {
+        method: 'GET/POST/PATCH',
+        path: '/api/v1/admin/blog/series(/:id)',
+        summary: 'Blog CMS：系列管理',
+      },
+      {
+        method: 'GET/PATCH',
+        path: '/api/v1/admin/blog/taxonomy(/:kind/:id)',
+        summary: 'Blog CMS：分类与标签管理',
+      },
       { method: 'POST', path: '/api/v1/analytics/events', summary: '批量上报使用事件（≤20/次）' },
     ],
   })
@@ -107,4 +143,5 @@ apiV1Router.use('/projects', projectsRouter)
 apiV1Router.use('/diagrams', diagramsRouter)
 apiV1Router.use('/admin', adminRouter)
 apiV1Router.use('/admin/diagram', diagramAdminRouter)
+apiV1Router.use('/admin/blog', blogAdminRouter)
 apiV1Router.use('/analytics', analyticsRouter)

@@ -241,3 +241,74 @@ export interface AdminSystemData {
   memory: { rssMb: number; heapUsedMb: number }
   database: { status: 'up' | 'down'; sizeBytes: number | null }
 }
+
+/* ---------------- Blog CMS（Ecosystem v1 / Phase 3，ADR-022） ---------------- */
+
+export type BlogPostKind = 'ARTICLE' | 'NOTE' | 'DEVLOG'
+export type BlogPostStatus = 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'ARCHIVED'
+
+export interface BlogPostListItem {
+  id: string
+  kind: BlogPostKind
+  locale: string
+  title: string
+  slug: string
+  description: string | null
+  status: BlogPostStatus
+  category: { name: string; slug: string } | null
+  tags: string[]
+  featured: boolean
+  pinned: boolean
+  publishedAt: string | null
+  updatedAt: string
+  editAt: string | null
+}
+
+export interface BlogPostDetail extends BlogPostListItem {
+  content: string
+  seoTitle: string | null
+  seoDescription: string | null
+  seriesSlug: string | null
+  seriesOrder: number | null
+  projectId: string | null
+  version: string | null
+  milestone: string | null
+  releaseUrl: string | null
+}
+
+export interface BlogSeriesItem {
+  id: string
+  title: string
+  slug: string
+  description: string | null
+  total: number
+  publishedCount: number
+  updatedAt: string
+}
+
+export interface BlogCategoryItem {
+  id: string
+  name: string
+  slug: string
+  description: string | null
+  order: number
+  postCount: number
+}
+
+export interface BlogTagItem {
+  id: string
+  name: string
+  slug: string
+  description: string | null
+  postCount: number
+}
+
+export interface BlogOverviewData {
+  posts: { total: number; published: number; draft: number; archived: number }
+  byKind: Partial<Record<BlogPostKind, number>>
+  byLocale: Record<string, number>
+  series: number
+  projects: number
+  categories: number
+  tags: number
+}

@@ -1,0 +1,179 @@
+// DigitalScope Blog — 写侧受控镜像（Ecosystem v1 / Phase 3，ADR-022）
+//
+// ⚠️ 本文件是 digitalscopelab-blog/prisma/schema.prisma 的**镜像**：
+// - 事实源在 blog 仓库；任何模型变更必须先改 blog 侧，再同步到这里；
+// - 本仓库只用它 generate 写侧客户端（BlogPrismaClient），**不执行迁移**——
+//   迁移目录与所有权属于 blog 仓库（生产部署在 blog 侧执行 migrate deploy）；
+// - 数据库：MySQL dsl_blog（与 Diagram SQLite 独立，ADR-021）。
+//
+// 差异说明（相对 blog 侧）：仅 generator output 指向
+// node_modules/@prisma-blog/client（与主客户端同样的 external 打包策略），
+// datasource 使用独立的 BLOG_DATABASE_URL 环境变量。
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/@prisma-blog/client"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("BLOG_DATABASE_URL")
+}
+
+enum PostKind {
+  ARTICLE
+  NOTE
+  DEVLOG
+}
+
+enum PostStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ProjectStatus {
+  ACTIVE
+  PAUSED
+  COMPLETED
+  ARCHIVED
+}
+
+model Post {
+  id             String       @id @default(cuid())
+  kind           PostKind     @default(ARTICLE)
+  locale         String       @default("zh-CN")
+  title          String
+  slug           String       @unique
+  description    String?      @db.Text
+  content        String       @db.LongText
+  contentHtml    String?      @db.LongText
+  status         PostStatus   @default(DRAFT)
+  categoryId     String?
+  category       Category?    @relation(fields: [categoryId], references: [id])
+  tags           PostTag[]
+  seriesItems    SeriesItem[]
+  projectId      String?
+  project        Project?     @relation("projectDevlogs", fields: [projectId], references: [id])
+  coverId        String?
+  cover          Media?       @relation("cover", fields: [coverId], references: [id])
+  version        String?
+  milestone      String?
+  releaseUrl     String?
+  featured       Boolean      @default(false)
+  pinned         Boolean      @default(false)
+  publishedAt    DateTime?
+  scheduledAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  editAt         DateTime?
+  seoTitle       String?
+  seoDescription String?      @db.Text
+  revisions      Revision[]
+  oldSlugs       OldSlug[]
+
+  @@index([locale, status, publishedAt(sort: Desc)])
+  @@index([kind, status])
+  @@index([categoryId])
+}
+
+model Series {
+  id          String       @id @default(cuid())
+  title       String
+  slug        String       @unique
+  description String?      @db.Text
+  total       Int          @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  items       SeriesItem[]
+}
+
+model SeriesItem {
+  id       String @id @default(cuid())
+  seriesId String
+  postId   String
+  order    Int
+  series   Series @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  post     Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([seriesId, postId])
+  @@index([seriesId, order])
+}
+
+model Project {
+  id          String        @id @default(cuid())
+  name        String
+  slug        String        @unique
+  tagline     String?
+  description String?       @db.Text
+  repoUrl     String?
+  homepageUrl String?
+  status      ProjectStatus @default(ACTIVE)
+  startedAt   DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  devlogs     Post[]        @relation("projectDevlogs")
+}
+
+model Category {
+  id          String  @id @default(cuid())
+  name        String
+  slug        String  @unique
+  description String? @db.Text
+  order       Int     @default(0)
+  posts       Post[]
+}
+
+model Tag {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String    @unique
+  description String?   @db.Text
+  posts       PostTag[]
+}
+
+model PostTag {
+  postId String
+  tagId  String
+  /// 作者意图的标签展示顺序（与 Markdown frontmatter 顺序一致）
+  order  Int    @default(0)
+  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, tagId])
+  @@index([tagId])
+}
+
+model Media {
+  id         String   @id @default(cuid())
+  fileName   String
+  storageKey String   @unique
+  mimeType   String
+  width      Int?
+  height     Int?
+  size       Int
+  alt        String?
+  caption    String?
+  hash       String?
+  createdAt  DateTime @default(now())
+  covers     Post[]   @relation("cover")
+}
+
+model OldSlug {
+  oldSlug   String   @unique
+  postId    String
+  createdAt DateTime @default(now())
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+}
+
+model Revision {
+  id        String   @id @default(cuid())
+  postId    String
+  content   String   @db.LongText
+  note      String?
+  createdAt DateTime @default(now())
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt])
+}

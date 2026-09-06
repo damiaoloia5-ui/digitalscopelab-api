@@ -3,8 +3,10 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 /**
- * Vitest globalSetup：为就绪探针测试准备独立的 SQLite 测试库。
- * 通过 prisma db push 同步结构（P0 为空 Schema，仅建立数据库文件）。
+ * Vitest globalSetup：
+ * - 为就绪探针测试准备独立的 SQLite 测试库（prisma db push）；
+ * - 为 Blog CMS 写侧测试准备独立的 MySQL 测试库 dsl_blog_test
+ *   （blog 镜像 schema db push；本机开发容器 3316）。
  */
 
 const apiServerDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -15,6 +17,14 @@ export function setup(): void {
     cwd: apiServerDir,
     stdio: 'inherit',
     env: { ...process.env, DATABASE_URL: databaseUrl },
+  })
+
+  const blogDatabaseUrl =
+    process.env.BLOG_DATABASE_URL ?? 'mysql://dsl:dsl_dev_pass@127.0.0.1:3316/dsl_blog_test'
+  execSync('npx prisma db push --skip-generate --schema prisma-blog/schema.prisma', {
+    cwd: apiServerDir,
+    stdio: 'inherit',
+    env: { ...process.env, BLOG_DATABASE_URL: blogDatabaseUrl },
   })
 }
 

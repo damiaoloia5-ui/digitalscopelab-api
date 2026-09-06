@@ -9,6 +9,7 @@ async function main(): Promise<void> {
   const { createApp } = await import('./app')
   const { logger } = await import('./lib/logger')
   const { disconnectPrisma } = await import('./lib/prisma')
+  const { disconnectBlogPrisma } = await import('./modules/blog/blog.client')
   const { registerGracefulShutdown } = await import('./lib/shutdown')
   const { applySqlitePragmas } = await import('./scripts/maintenance')
 
@@ -27,7 +28,14 @@ async function main(): Promise<void> {
     })
   })
 
-  registerGracefulShutdown(server, { name: 'api-server', onClose: disconnectPrisma, logger })
+  registerGracefulShutdown(server, {
+    name: 'api-server',
+    onClose: async () => {
+      await disconnectPrisma()
+      await disconnectBlogPrisma()
+    },
+    logger,
+  })
 
   process.on('uncaughtException', (error) => {
     logger.error('uncaught_exception', {}, error)

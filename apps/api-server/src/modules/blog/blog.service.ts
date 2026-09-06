@@ -1,0 +1,606 @@
+import type {
+  BlogCategoryItem,
+  BlogOverviewData,
+  BlogPostDetail,
+  BlogPostKind,
+  BlogPostListItem,
+  BlogPostStatus,
+  BlogSeriesItem,
+  BlogTagItem,
+} from '@digitalscopelab/types'
+import type { Prisma } from '@prisma-blog/client'
+
+import { ConflictError, NotFoundError, ValidationError } from '../../lib/errors'
+
+import { logAdminAction } from '../admin/audit'
+import { getBlogPrisma } from './blog.client'
+
+/**
+ * Blog CMS 领域服务（Ecosystem v1 / Phase 3，ADR-022）。
+ *
+ * - 写侧：DigitalScope Admin 专用（路由层 requireAdmin 把关）；
+ * - 读侧公开端不经本模块（blog 仓库经自己的 Prisma Client 直读 dsl_blog）；
+ * - 全部写操作记录统一审计（product='blog'）；
+ * - slug 算法与 blog 仓库 fixtures 保持一致（跨仓契约：内容交换格式）。
+ */
+
+function slugify(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+const POST_KINDS: BlogPostKind[] = ['ARTICLE', 'NOTE', 'DEVLOG']
+
+function assertKind(kind: BlogPostKind | undefined): void {
+  if (kind !== undefined && !POST_KINDS.includes(kind)) throw new ValidationError('非法的内容类型')
+}
+
+interface PostListItemRecord {
+  id: string
+  kind: string
+  locale: string
+  title: string
+  slug: string
+  description: string | null
+  status: string
+  featured: boolean
+  pinned: boolean
+  publishedAt: Date | null
+  updatedAt: Date
+  editAt: Date | null
+  category: { name: string; slug: string } | null
+  tags: Array<{ tag: { name: string; slug: string } }>
+}
+
+function toListItem(post: PostListItemRecord): BlogPostListItem {
+  return {
+    id: post.id,
+    kind: post.kind as BlogPostKind,
+    locale: post.locale,
+    title: post.title,
+    slug: post.slug,
+    description: post.description,
+    status: post.status as BlogPostStatus,
+    category: post.category,
+    tags: post.tags.map((entry) => entry.tag.name),
+    featured: post.featured,
+    pinned: post.pinned,
+    publishedAt: post.publishedAt?.toISOString() ?? null,
+    updatedAt: post.updatedAt.toISOString(),
+    editAt: post.editAt?.toISOString() ?? null,
+  }
+}
+
+const POST_LIST_INCLUDE = {
+  category: { select: { name: true, slug: true } },
+  tags: {
+    orderBy: { order: 'asc' },
+    include: { tag: { select: { name: true, slug: true } } },
+  },
+} as const
+
+export async function getBlogOverview(): Promise<BlogOverviewData> {
+  const blog = getBlogPrisma()
+  const [
+    total,
+    published,
+    draft,
+    archived,
+    series,
+    projects,
+    categories,
+    tags,
+    byKindRows,
+    byLocaleRows,
+  ] = await Promise.all([
+    blog.post.count(),
+    blog.post.count({ where: { status: 'PUBLISHED' } }),
+    blog.post.count({ where: { status: 'DRAFT' } }),
+    blog.post.count({ where: { status: 'ARCHIVED' } }),
+    blog.series.count(),
+    blog.project.count(),
+    blog.category.count(),
+    blog.tag.count(),
+    blog.post.groupBy({ by: ['kind'], _count: { _all: true } }),
+    blog.post.groupBy({ by: ['locale'], _count: { _all: true } }),
+  ])
+
+  const byKind: BlogOverviewData['byKind'] = {}
+  for (const row of byKindRows) byKind[row.kind as BlogPostKind] = row._count._all
+  const byLocale: Record<string, number> = {}
+  for (const row of byLocaleRows) byLocale[row.locale] = row._count._all
+
+  return {
+    posts: { total, published, draft, archived },
+    byKind,
+    byLocale,
+    series,
+    projects,
+    categories,
+    tags,
+  }
+}
+
+export interface BlogPostListQuery {
+  page: number
+  pageSize: number
+  status?: BlogPostStatus
+  kind?: BlogPostKind
+  locale?: string
+  q?: string
+}
+
+export async function listBlogPosts(query: BlogPostListQuery) {
+  const blog = getBlogPrisma()
+  const where: Prisma.PostWhereInput = {
+    ...(query.status !== undefined ? { status: query.status } : {}),
+    ...(query.kind !== undefined ? { kind: query.kind } : {}),
+    ...(query.locale !== undefined ? { locale: query.locale } : {}),
+    ...(query.q !== undefined && query.q.length > 0
+      ? { OR: [{ title: { contains: query.q } }, { slug: { contains: query.q } }] }
+      : {}),
+  }
+  const [records, total] = await Promise.all([
+    blog.post.findMany({
+      where,
+      orderBy: [{ pinned: 'desc' }, { updatedAt: 'desc' }],
+      skip: (query.page - 1) * query.pageSize,
+      take: query.pageSize,
+      include: POST_LIST_INCLUDE,
+    }),
+    blog.post.count({ where }),
+  ])
+  return {
+    items: records.map(toListItem),
+    total,
+    page: query.page,
+    pageSize: query.pageSize,
+  }
+}
+
+export async function getBlogPost(id: string): Promise<BlogPostDetail> {
+  const blog = getBlogPrisma()
+  const post = await blog.post.findUnique({
+    where: { id },
+    include: {
+      ...POST_LIST_INCLUDE,
+      seriesItems: { include: { series: { select: { slug: true } } } },
+    },
+  })
+  if (post === null) throw new NotFoundError('文章不存在')
+
+  const seriesEntry = post.seriesItems[0]
+  return {
+    ...toListItem(post),
+    content: post.content,
+    seoTitle: post.seoTitle,
+    seoDescription: post.seoDescription,
+    seriesSlug: seriesEntry?.series.slug ?? null,
+    seriesOrder: seriesEntry?.order ?? null,
+    projectId: post.projectId,
+    version: post.version,
+    milestone: post.milestone,
+    releaseUrl: post.releaseUrl,
+  }
+}
+
+export interface BlogPostWriteInput {
+  title?: string
+  slug?: string
+  kind?: BlogPostKind
+  locale?: string
+  description?: string | null
+  content?: string
+  categoryName?: string | null
+  tagNames?: string[]
+  seriesSlug?: string | null
+  seriesOrder?: number | null
+  featured?: boolean
+  pinned?: boolean
+  version?: string | null
+  milestone?: string | null
+  releaseUrl?: string | null
+  seoTitle?: string | null
+  seoDescription?: string | null
+}
+
+function parseSlug(input: BlogPostWriteInput): string {
+  const slug = slugify(input.slug ?? input.title ?? '')
+  if (slug.length === 0) throw new ValidationError('无法从标题推导 slug，请显式填写')
+  return slug
+}
+
+export async function createBlogPost(
+  adminId: string,
+  input: BlogPostWriteInput,
+): Promise<BlogPostDetail> {
+  if (input.title === undefined || input.title.length === 0) {
+    throw new ValidationError('标题不能为空')
+  }
+  assertKind(input.kind)
+  const blog = getBlogPrisma()
+  const slug = parseSlug(input)
+  const relations = await resolveTaxonomy(input)
+
+  const post = await blog.post
+    .create({
+      data: {
+        title: input.title,
+        slug,
+        kind: input.kind ?? 'ARTICLE',
+        locale: input.locale ?? 'zh-CN',
+        description: input.description ?? null,
+        content: input.content ?? '',
+        status: 'DRAFT',
+        featured: input.featured ?? false,
+        pinned: input.pinned ?? false,
+        version: input.version ?? null,
+        milestone: input.milestone ?? null,
+        releaseUrl: input.releaseUrl ?? null,
+        seoTitle: input.seoTitle ?? null,
+        seoDescription: input.seoDescription ?? null,
+        ...(relations.categoryConnectId !== null
+          ? { category: { connect: { id: relations.categoryConnectId } } }
+          : {}),
+        ...(relations.tagCreates.length > 0 ? { tags: { create: relations.tagCreates } } : {}),
+        ...(relations.series !== null
+          ? {
+              seriesItems: {
+                create: { seriesId: relations.series.id, order: input.seriesOrder ?? 999 },
+              },
+            }
+          : {}),
+      },
+    })
+    .catch(mapSlugConflict(`slug 已被占用：${slug}`))
+
+  await logAdminAction({
+    adminId,
+    product: 'blog',
+    action: 'blog.post.create',
+    targetType: 'blog.post',
+    targetId: post.id,
+    detail: { slug, kind: post.kind },
+  })
+  return getBlogPost(post.id)
+}
+
+export async function updateBlogPost(
+  adminId: string,
+  id: string,
+  input: BlogPostWriteInput,
+): Promise<BlogPostDetail> {
+  const blog = getBlogPrisma()
+  const existing = await blog.post.findUnique({ where: { id } })
+  if (existing === null) throw new NotFoundError('文章不存在')
+  assertKind(input.kind)
+
+  const relations = await resolveTaxonomy(input)
+  const nextSlug = input.slug !== undefined ? slugify(input.slug) : existing.slug
+
+  await blog.post
+    .update({
+      where: { id },
+      data: {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.slug !== undefined ? { slug: nextSlug } : {}),
+        ...(input.kind !== undefined ? { kind: input.kind } : {}),
+        ...(input.locale !== undefined ? { locale: input.locale } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.content !== undefined ? { content: input.content, editAt: new Date() } : {}),
+        ...(input.featured !== undefined ? { featured: input.featured } : {}),
+        ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
+        ...(input.version !== undefined ? { version: input.version } : {}),
+        ...(input.milestone !== undefined ? { milestone: input.milestone } : {}),
+        ...(input.releaseUrl !== undefined ? { releaseUrl: input.releaseUrl } : {}),
+        ...(input.seoTitle !== undefined ? { seoTitle: input.seoTitle } : {}),
+        ...(input.seoDescription !== undefined ? { seoDescription: input.seoDescription } : {}),
+        ...(input.categoryName !== undefined
+          ? relations.categoryConnectId !== null
+            ? { category: { connect: { id: relations.categoryConnectId } } }
+            : { category: { disconnect: true } }
+          : {}),
+        ...(input.tagNames !== undefined
+          ? { tags: { deleteMany: {}, create: relations.tagCreates } }
+          : {}),
+        ...(input.seriesSlug !== undefined
+          ? relations.series !== null
+            ? {
+                seriesItems: {
+                  deleteMany: {},
+                  create: { seriesId: relations.series.id, order: input.seriesOrder ?? 999 },
+                },
+              }
+            : { seriesItems: { deleteMany: {} } }
+          : {}),
+      },
+    })
+    .catch(mapSlugConflict('slug 已被占用'))
+
+  // slug 变更登记旧地址（301 兼容由 blog 公开端 OldSlug 承担）
+  if (nextSlug !== existing.slug) {
+    await blog.oldSlug
+      .create({ data: { oldSlug: existing.slug, postId: id } })
+      .catch(() => undefined)
+  }
+
+  await logAdminAction({
+    adminId,
+    product: 'blog',
+    action: 'blog.post.update',
+    targetType: 'blog.post',
+    targetId: id,
+    detail: { slugChanged: nextSlug !== existing.slug },
+  })
+  return getBlogPost(id)
+}
+
+/** 解析分类/标签/系列写关系：分类与标签按名称 upsert，系列必须已存在 */
+async function resolveTaxonomy(input: BlogPostWriteInput): Promise<{
+  categoryConnectId: string | null
+  tagCreates: Array<{
+    tag: { connectOrCreate: { where: { slug: string }; create: { name: string; slug: string } } }
+    order: number
+  }>
+  series: { id: string } | null
+}> {
+  const blog = getBlogPrisma()
+  const result: Awaited<ReturnType<typeof resolveTaxonomy>> = {
+    categoryConnectId: null,
+    tagCreates: [],
+    series: null,
+  }
+
+  if (
+    input.categoryName !== undefined &&
+    input.categoryName !== null &&
+    input.categoryName.length > 0
+  ) {
+    const slug = slugify(input.categoryName)
+    const category = await blog.category.upsert({
+      where: { slug },
+      create: { name: input.categoryName, slug },
+      update: {},
+    })
+    result.categoryConnectId = category.id
+  }
+
+  if (input.tagNames !== undefined) {
+    result.tagCreates = [
+      ...new Set(input.tagNames.map((name) => name.trim()).filter((name) => name.length > 0)),
+    ].map((name, index) => {
+      const slug = slugify(name)
+      return {
+        tag: {
+          connectOrCreate: {
+            where: { slug },
+            create: { name, slug },
+          },
+        },
+        order: index,
+      }
+    })
+  }
+
+  if (input.seriesSlug != null) {
+    const series = await blog.series.findUnique({ where: { slug: input.seriesSlug } })
+    if (series === null) {
+      throw new ValidationError(`系列不存在：${input.seriesSlug}（请先在系列页创建）`)
+    }
+    result.series = { id: series.id }
+  }
+
+  return result
+}
+
+export async function publishBlogPost(adminId: string, id: string): Promise<BlogPostDetail> {
+  const blog = getBlogPrisma()
+  const post = await blog.post.findUnique({ where: { id } })
+  if (post === null) throw new NotFoundError('文章不存在')
+  if (post.status === 'PUBLISHED') throw new ConflictError('文章已处于发布状态')
+
+  // 发布前快照当前内容为 Revision（可回溯）
+  await blog.revision.create({
+    data: { postId: id, content: post.content, note: 'publish-snapshot' },
+  })
+  await blog.post.update({
+    where: { id },
+    data: { status: 'PUBLISHED', publishedAt: post.publishedAt ?? new Date() },
+  })
+
+  await logAdminAction({
+    adminId,
+    product: 'blog',
+    action: 'blog.post.publish',
+    targetType: 'blog.post',
+    targetId: id,
+    detail: { slug: post.slug },
+  })
+  return getBlogPost(id)
+}
+
+export async function unpublishBlogPost(adminId: string, id: string): Promise<BlogPostDetail> {
+  const blog = getBlogPrisma()
+  const post = await blog.post.findUnique({ where: { id } })
+  if (post === null) throw new NotFoundError('文章不存在')
+  if (post.status !== 'PUBLISHED') throw new ConflictError('仅已发布文章可下线')
+
+  await blog.post.update({ where: { id }, data: { status: 'DRAFT' } })
+  await logAdminAction({
+    adminId,
+    product: 'blog',
+    action: 'blog.post.unpublish',
+    targetType: 'blog.post',
+    targetId: id,
+  })
+  return getBlogPost(id)
+}
+
+function mapSlugConflict(message: string) {
+  return (error: unknown) => {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: string }).code === 'P2002'
+    ) {
+      throw new ConflictError(message)
+    }
+    throw error
+  }
+}
+
+export async function listBlogSeries(): Promise<BlogSeriesItem[]> {
+  const blog = getBlogPrisma()
+  const series = await blog.series.findMany({
+    orderBy: { updatedAt: 'desc' },
+    include: { items: { include: { post: { select: { status: true } } } } },
+  })
+  return series.map((entry) => ({
+    id: entry.id,
+    title: entry.title,
+    slug: entry.slug,
+    description: entry.description,
+    total: entry.total,
+    publishedCount: entry.items.filter((item) => item.post.status === 'PUBLISHED').length,
+    updatedAt: entry.updatedAt.toISOString(),
+  }))
+}
+
+export async function createBlogSeries(
+  adminId: string,
+  input: { title: string; slug?: string; description?: string | null; total?: number },
+): Promise<void> {
+  const blog = getBlogPrisma()
+  const slug = slugify(input.slug ?? input.title)
+  if (slug.length === 0) throw new ValidationError('无法从标题推导 slug，请显式填写')
+  const series = await blog.series
+    .create({
+      data: {
+        title: input.title,
+        slug,
+        description: input.description ?? null,
+        total: input.total ?? 0,
+      },
+    })
+    .catch(mapSlugConflict(`系列 slug 已被占用：${slug}`))
+  await logAdminAction({
+    adminId,
+    product: 'blog',
+    action: 'blog.series.create',
+    targetType: 'blog.series',
+    targetId: series.id,
+    detail: { slug },
+  })
+}
+
+export async function updateBlogSeries(
+  adminId: string,
+  id: string,
+  input: { title?: string; description?: string | null; total?: number },
+): Promise<void> {
+  const blog = getBlogPrisma()
+  const existing = await blog.series.findUnique({ where: { id } })
+  if (existing === null) throw new NotFoundError('系列不存在')
+  await blog.series.update({
+    where: { id },
+    data: {
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.total !== undefined ? { total: input.total } : {}),
+    },
+  })
+  await logAdminAction({
+    adminId,
+    product: 'blog',
+    action: 'blog.series.update',
+    targetType: 'blog.series',
+    targetId: id,
+  })
+}
+
+export async function listBlogTaxonomy(): Promise<{
+  categories: BlogCategoryItem[]
+  tags: BlogTagItem[]
+}> {
+  const blog = getBlogPrisma()
+  const [categories, tags] = await Promise.all([
+    blog.category.findMany({
+      orderBy: [{ order: 'asc' }, { name: 'asc' }],
+      include: { _count: { select: { posts: true } } },
+    }),
+    blog.tag.findMany({
+      orderBy: { name: 'asc' },
+      include: { _count: { select: { posts: true } } },
+    }),
+  ])
+  return {
+    categories: categories.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      slug: entry.slug,
+      description: entry.description,
+      order: entry.order,
+      postCount: entry._count.posts,
+    })),
+    tags: tags.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      slug: entry.slug,
+      description: entry.description,
+      postCount: entry._count.posts,
+    })),
+  }
+}
+
+export async function updateBlogTaxonomy(
+  adminId: string,
+  kind: 'category' | 'tag',
+  id: string,
+  input: { name?: string; description?: string | null; order?: number },
+): Promise<void> {
+  const blog = getBlogPrisma()
+  if (kind === 'category') {
+    const existing = await blog.category.findUnique({ where: { id } })
+    if (existing === null) throw new NotFoundError('分类不存在')
+    await blog.category
+      .update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name, slug: slugify(input.name) } : {}),
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.order !== undefined ? { order: input.order } : {}),
+        },
+      })
+      .catch(mapSlugConflict('分类 slug 已被占用'))
+    await logAdminAction({
+      adminId,
+      product: 'blog',
+      action: 'blog.category.update',
+      targetType: 'blog.category',
+      targetId: id,
+    })
+  } else {
+    const existing = await blog.tag.findUnique({ where: { id } })
+    if (existing === null) throw new NotFoundError('标签不存在')
+    await blog.tag
+      .update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name, slug: slugify(input.name) } : {}),
+          ...(input.description !== undefined ? { description: input.description } : {}),
+        },
+      })
+      .catch(mapSlugConflict('标签 slug 已被占用'))
+    await logAdminAction({
+      adminId,
+      product: 'blog',
+      action: 'blog.tag.update',
+      targetType: 'blog.tag',
+      targetId: id,
+    })
+  }
+}

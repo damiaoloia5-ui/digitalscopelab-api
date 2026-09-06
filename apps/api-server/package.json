@@ -8,7 +8,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "postinstall": "prisma generate",
+    "postinstall": "prisma generate && prisma generate --schema prisma-blog/schema.prisma",
     "dev": "tsx watch src/index.ts",
     "build": "tsup",
     "build:staging": "tsup",
@@ -18,7 +18,9 @@
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "db:blog:generate": "prisma generate --schema prisma-blog/schema.prisma",
+    "db:blog:push": "prisma db push --schema prisma-blog/schema.prisma"
   },
   "dependencies": {
     "@digitalscopelab/config": "workspace:*",
