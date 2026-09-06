@@ -31,14 +31,17 @@
     "@digitalscopelab/utils": "workspace:*",
     "@node-rs/argon2": "^2.2.0",
     "@prisma/client": "^6.7.0",
+    "busboy": "^1.6.0",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.1.0",
+    "pinyin-pro": "^3.29.3",
     "zod": "^3.24.3"
   },
   "devDependencies": {
+    "@types/busboy": "^1.5.4",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.1",
     "@types/express-serve-static-core": "^5.1.3",

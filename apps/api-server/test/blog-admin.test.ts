@@ -100,13 +100,15 @@ describe('Blog 文章生命周期：草稿 → 更新 → 发布 → 审计', ()
     expect((updated.body.data as { slug: string }).slug).toBe('renamed-test-post')
     expect(await blog.oldSlug.count({ where: { postId: post.id } })).toBe(1)
 
-    // 发布（快照 Revision + publishedAt）
+    // 发布（快照 Revision + publishedAt；Authoring v1 起内容更新还会写 autosave 轻量历史）
     const published = await request(app)
       .post(`/api/v1/admin/blog/posts/${post.id}/publish`)
       .set('Cookie', cookie)
     expect(published.status).toBe(200)
     expect((published.body.data as { status: string }).status).toBe('PUBLISHED')
-    expect(await blog.revision.count({ where: { postId: post.id } })).toBe(1)
+    expect(
+      await blog.revision.count({ where: { postId: post.id, note: 'publish-snapshot' } }),
+    ).toBe(1)
 
     // 重复发布 → 409
     const republish = await request(app)

@@ -162,7 +162,8 @@ describe('真实管线预览代理', () => {
 
     // 哑预览端点
     previewServer = createServer((req, res) => {
-      previewTokens.push(req.headers['x-preview-token'])
+      const token = req.headers['x-preview-token']
+      previewTokens.push(Array.isArray(token) ? token[0] : token)
       res.setHeader('content-type', 'application/json')
       res.end(
         JSON.stringify({

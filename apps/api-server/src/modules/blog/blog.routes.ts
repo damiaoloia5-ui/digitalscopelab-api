@@ -57,7 +57,10 @@ const postCreateSchema = z.object({
   seoDescription: z.string().max(500).nullable().optional(),
 })
 
-const postUpdateSchema = postCreateSchema.partial()
+const postUpdateSchema = postCreateSchema.partial().extend({
+  /** 乐观锁（Blog Authoring v1）：客户端持有的 updatedAt（ISO），不匹配时 409 */
+  expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
+})
 
 const seriesCreateSchema = z.object({
   title: z.string().trim().min(1).max(200),

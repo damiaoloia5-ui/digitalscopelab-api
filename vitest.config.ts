@@ -7,6 +7,7 @@ export default defineConfig({
       'packages/*/src/**/*.test.ts',
       'apps/api-server/test/**/*.test.ts',
       'apps/diagram-web/src/**/*.test.ts',
+      'apps/admin-web/src/**/*.test.ts',
     ],
     setupFiles: ['apps/api-server/test/setup.ts'],
     globalSetup: ['apps/api-server/test/global-setup.ts'],

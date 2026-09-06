@@ -7,7 +7,9 @@ import { sendSuccess } from '../lib/response'
 import { authRouter } from '../modules/auth/auth.routes'
 import { analyticsRouter } from '../modules/analytics/analytics.routes'
 import { adminRouter, diagramAdminRouter } from '../modules/admin/admin.routes'
+import { blogAuthoringRouter } from '../modules/blog/blog-authoring.routes'
 import { blogAdminRouter } from '../modules/blog/blog.routes'
+import { mediaPublicRouter } from '../modules/blog/media.routes'
 import { mainAdminRouter, mainCmsPublicRouter } from '../modules/main-cms/main.routes'
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
@@ -134,6 +136,51 @@ apiV1Router.get('/', (_req, res) => {
       },
       {
         method: 'GET',
+        path: '/api/v1/admin/blog/dashboard',
+        summary: 'Blog Authoring：写作工作台聚合（继续写作/系列进度/草稿健康度）',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/admin/blog/posts/:id/preview/body',
+        summary: 'Blog Authoring：未保存草稿预览（以 body.content 走 Blog 渲染管线）',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/admin/blog/slug-suggest',
+        summary: 'Blog Authoring：slug 建议（中文拼音候选 + 可用性标注）',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/admin/blog/posts/:id/preflight',
+        summary: 'Blog Authoring：发布预检（只读规则检查）',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/admin/blog/posts/:id/revisions(/:rid|/diff|/:rid/restore)',
+        summary: 'Blog Authoring：Revision 历史 / 详情 / LCS 行级 diff / 恢复为草稿工作副本',
+      },
+      {
+        method: 'POST/GET/PATCH/DELETE',
+        path: '/api/v1/admin/blog/media(/:id)',
+        summary: 'Blog Authoring：媒体库（魔数校验上传 / 引用计数 / alt·caption 维护）',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/admin/blog/import/url',
+        summary: 'Blog Authoring：URL 导入（SSRF 防护 + 保守 HTML 清洗）',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/admin/blog/ai/status',
+        summary: 'Blog Authoring：AI 能力状态（未配置 Provider 时恒为本地建议）',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/media/:key',
+        summary: '媒体公读（严格 key 正则 + immutable 缓存；无需鉴权）',
+      },
+      {
+        method: 'GET',
         path: '/api/v1/admin/main/overview',
         summary: 'Main CMS：内容总览与发布状态（未配置 MAIN_DATABASE_URL 时 503）',
       },
@@ -175,6 +222,8 @@ apiV1Router.use('/diagrams', diagramsRouter)
 apiV1Router.use('/admin', adminRouter)
 apiV1Router.use('/admin/diagram', diagramAdminRouter)
 apiV1Router.use('/admin/blog', blogAdminRouter)
+apiV1Router.use('/admin/blog', blogAuthoringRouter)
 apiV1Router.use('/admin/main', mainAdminRouter)
 apiV1Router.use('/cms/main', mainCmsPublicRouter)
+apiV1Router.use('/media', mediaPublicRouter)
 apiV1Router.use('/analytics', analyticsRouter)

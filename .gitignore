@@ -19,6 +19,7 @@ releases/
 *.db
 *.db-journal
 apps/api-server/prisma/data/
+apps/api-server/data/
 
 # 日志
 logs/

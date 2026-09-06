@@ -215,6 +215,8 @@ export interface BlogPostWriteInput {
   releaseUrl?: string | null
   seoTitle?: string | null
   seoDescription?: string | null
+  /** 乐观锁：客户端持有的 updatedAt（ISO）；与服务端不一致时 409（Blog Authoring v1） */
+  expectedUpdatedAt?: string
 }
 
 function parseSlug(input: BlogPostWriteInput): string {
@@ -288,6 +290,20 @@ export async function updateBlogPost(
   if (existing === null) throw new NotFoundError('文章不存在')
   assertKind(input.kind)
 
+  // 乐观锁（Blog Authoring v1）：expectedUpdatedAt 与服务端不一致 → 409，
+  // details 携带最新 BlogPostDetail 供前端提示刷新/覆盖
+  if (input.expectedUpdatedAt !== undefined) {
+    const expected = new Date(input.expectedUpdatedAt)
+    if (Number.isNaN(expected.getTime())) {
+      throw new ValidationError('expectedUpdatedAt 不是合法的 ISO 时间')
+    }
+    if (existing.updatedAt.getTime() !== expected.getTime()) {
+      throw new ConflictError('文章已被其他会话修改，请刷新后重试', {
+        details: { serverPost: await getBlogPost(id), reason: 'conflict' },
+      })
+    }
+  }
+
   const relations = await resolveTaxonomy(input)
   const nextSlug = input.slug !== undefined ? slugify(input.slug) : existing.slug
 
@@ -335,6 +351,24 @@ export async function updateBlogPost(
     await blog.oldSlug
       .create({ data: { oldSlug: existing.slug, postId: id } })
       .catch(() => undefined)
+  }
+
+  // Blog Authoring v1：内容有实质变化时自动写轻量历史（note='autosave'，
+  // 不进审计）；距上一条 autosave 超过 5 分钟才落一条，避免历史爆炸
+  if (input.content !== undefined && input.content !== existing.content) {
+    const lastAutosave = await blog.revision.findFirst({
+      where: { postId: id, note: 'autosave' },
+      orderBy: { createdAt: 'desc' },
+    })
+    const elapsed =
+      lastAutosave === null
+        ? Number.POSITIVE_INFINITY
+        : Date.now() - lastAutosave.createdAt.getTime()
+    if (elapsed > 5 * 60_000) {
+      await blog.revision.create({
+        data: { postId: id, content: input.content, note: 'autosave' },
+      })
+    }
   }
 
   await logAdminAction({
@@ -480,39 +514,40 @@ export async function publishBlogPost(adminId: string, id: string): Promise<Blog
   return getBlogPost(id)
 }
 
-/** Phase 8F：真实管线预览 —— 经 Blog 受保护端点用其 remark/rehype 管线渲染 */
-export async function previewBlogPost(id: string): Promise<{
+/** Blog 管线渲染结果（Phase 8F 契约，与 blog 仓预览端点一致） */
+export interface BlogRenderResult {
   html: string
   toc: unknown
   readingMinutes: number
   hasMath: boolean
   hasMermaid: boolean
-}> {
+}
+
+/** Phase 8F：经 Blog 受保护端点用其 remark/rehype 管线渲染任意 Markdown 源文 */
+export async function renderBlogPreview(content: string): Promise<BlogRenderResult> {
   const { blogPreviewApi, blogPreviewToken } = getEnv()
   if (blogPreviewApi === null || blogPreviewToken === null) {
     throw new ServiceUnavailableError(
       'Blog 预览未配置（缺少 BLOG_PREVIEW_API / BLOG_PREVIEW_TOKEN）',
     )
   }
-  const post = await getBlogPrisma().post.findUnique({ where: { id } })
-  if (post === null) throw new NotFoundError('文章不存在')
-
   const response = await fetch(`${blogPreviewApi.replace(/\/$/, '')}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Preview-Token': blogPreviewToken },
-    body: JSON.stringify({ content: post.content }),
+    body: JSON.stringify({ content }),
     signal: AbortSignal.timeout(20_000),
   })
   if (!response.ok) {
     throw new ServiceUnavailableError(`Blog 预览服务返回 ${response.status}`)
   }
-  return (await response.json()) as {
-    html: string
-    toc: unknown
-    readingMinutes: number
-    hasMath: boolean
-    hasMermaid: boolean
-  }
+  return (await response.json()) as BlogRenderResult
+}
+
+/** Phase 8F：真实管线预览 —— 渲染已保存文章内容 */
+export async function previewBlogPost(id: string): Promise<BlogRenderResult> {
+  const post = await getBlogPrisma().post.findUnique({ where: { id } })
+  if (post === null) throw new NotFoundError('文章不存在')
+  return renderBlogPreview(post.content)
 }
 
 export async function unpublishBlogPost(adminId: string, id: string): Promise<BlogPostDetail> {

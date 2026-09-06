@@ -56,6 +56,13 @@ export interface EnvConfig {
   /** Blog 真实预览端点与令牌（Phase 8F；未配置时预览代理 501） */
   blogPreviewApi: string | null
   blogPreviewToken: string | null
+  /** Blog Authoring 媒体库落盘目录（相对运行目录；默认 data/media） */
+  mediaDir: string
+  /**
+   * URL 导入放行回环地址（仅测试/本地联调；staging / production 恒为 false，
+   * SSRF 防护不对生产放宽）
+   */
+  urlImportAllowLoopback: boolean
 }
 
 export class EnvValidationError extends Error {
@@ -114,6 +121,8 @@ const envSchema = z.object({
   BLOG_PUBLISH_WEBHOOK_SECRET: z.string().optional(),
   BLOG_PREVIEW_API: z.string().optional(),
   BLOG_PREVIEW_TOKEN: z.string().optional(),
+  MEDIA_DIR: z.string().optional(),
+  URL_IMPORT_ALLOW_LOOPBACK: booleanFlag(false),
 })
 
 export function parseAndValidateEnv(raw: Record<string, string | undefined>): EnvConfig {
@@ -181,6 +190,8 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     blogPublishWebhookSecret: value.BLOG_PUBLISH_WEBHOOK_SECRET?.trim() || null,
     blogPreviewApi: value.BLOG_PREVIEW_API?.trim() || null,
     blogPreviewToken: value.BLOG_PREVIEW_TOKEN?.trim() || null,
+    mediaDir: value.MEDIA_DIR?.trim() || 'data/media',
+    urlImportAllowLoopback: isProductionLike ? false : value.URL_IMPORT_ALLOW_LOOPBACK,
   }
 }
 
