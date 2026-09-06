@@ -121,7 +121,9 @@ describe('发布重建 Webhook（HMAC + 时间戳防重放）', () => {
     const timestamp = Number(received?.timestamp)
     expect(Math.abs(Date.now() / 1000 - timestamp)).toBeLessThan(60)
     const rawBody = JSON.stringify(received?.body)
-    const expected = createHmac('sha256', secret).update(`${received?.timestamp}:${rawBody}`).digest('hex')
+    const expected = createHmac('sha256', secret)
+      .update(`${received?.timestamp}:${rawBody}`)
+      .digest('hex')
     expect(received?.signature).toBe(`sha256=${expected}`)
 
     // 审计 detail 记录 webhook 状态

@@ -15,7 +15,12 @@ import type {
 } from '@digitalscopelab/types'
 import type { Prisma } from '@prisma-blog/client'
 
-import { ConflictError, NotFoundError, ServiceUnavailableError, ValidationError } from '../../lib/errors'
+import {
+  ConflictError,
+  NotFoundError,
+  ServiceUnavailableError,
+  ValidationError,
+} from '../../lib/errors'
 
 import { logAdminAction } from '../admin/audit'
 import { getBlogPrisma } from './blog.client'
@@ -485,7 +490,9 @@ export async function previewBlogPost(id: string): Promise<{
 }> {
   const { blogPreviewApi, blogPreviewToken } = getEnv()
   if (blogPreviewApi === null || blogPreviewToken === null) {
-    throw new ServiceUnavailableError('Blog 预览未配置（缺少 BLOG_PREVIEW_API / BLOG_PREVIEW_TOKEN）')
+    throw new ServiceUnavailableError(
+      'Blog 预览未配置（缺少 BLOG_PREVIEW_API / BLOG_PREVIEW_TOKEN）',
+    )
   }
   const post = await getBlogPrisma().post.findUnique({ where: { id } })
   if (post === null) throw new NotFoundError('文章不存在')
