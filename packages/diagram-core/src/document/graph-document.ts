@@ -17,7 +17,7 @@ const TYPE_DEFAULTS: Record<GraphDiagramType, { name: string; direction: 'LR' | 
   UML_ACTIVITY: { name: '未命名活动图', direction: 'TB' },
   DFD: { name: '未命名数据流图', direction: 'LR' },
   ARCHITECTURE: { name: '未命名架构图', direction: 'LR' },
-  FUNCTIONAL_MODULE: { name: '未命名功能结构图', direction: 'TB' },
+  FUNCTIONAL_MODULE: { name: '未命名功能结构图', direction: 'LR' },
 }
 
 export interface CreateGraphDocumentOptions {
