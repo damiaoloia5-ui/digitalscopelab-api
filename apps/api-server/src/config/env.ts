@@ -63,6 +63,20 @@ export interface EnvConfig {
    * SSRF 防护不对生产放宽）
    */
   urlImportAllowLoopback: boolean
+  /* ---------------- Phase 6.1 Security Foundation ---------------- */
+  /** Envelope 密钥环目录（recipients.json + identity.v*.key + lookup.key）；
+   * 未配置时应用层加密特性关闭（生产建议必配，见 ENCRYPTION_ARCHITECTURE.md） */
+  dslKeysDir: string | null
+  /** Diagram 私有文档静态加密（需 dslKeysDir；关闭时仅写明文 legacy 列） */
+  encryptDiagramDocuments: boolean
+  /** 单用户并发会话上限（超出淘汰最旧；防会话无限累积） */
+  sessionMaxPerUser: number
+  /** CMS 读取令牌轮换值（双值重叠期：CURRENT+NEXT 均可读） */
+  cmsReadTokenNext: string | null
+  /** Main 发布 Webhook 签名密钥轮换值（签名优先 NEXT；接收端双读） */
+  mainPublishWebhookSecretNext: string | null
+  /** Blog 发布 Webhook 签名密钥轮换值（同上） */
+  blogPublishWebhookSecretNext: string | null
 }
 
 export class EnvValidationError extends Error {
@@ -123,6 +137,12 @@ const envSchema = z.object({
   BLOG_PREVIEW_TOKEN: z.string().optional(),
   MEDIA_DIR: z.string().optional(),
   URL_IMPORT_ALLOW_LOOPBACK: booleanFlag(false),
+  DSL_KEYS_DIR: z.string().optional(),
+  DSL_ENCRYPT_DIAGRAM_DOCUMENTS: booleanFlag(true),
+  SESSION_MAX_PER_USER: z.coerce.number().int().min(1).max(50).default(5),
+  CMS_READ_TOKEN_NEXT: z.string().optional(),
+  MAIN_PUBLISH_WEBHOOK_SECRET_NEXT: z.string().optional(),
+  BLOG_PUBLISH_WEBHOOK_SECRET_NEXT: z.string().optional(),
 })
 
 export function parseAndValidateEnv(raw: Record<string, string | undefined>): EnvConfig {
@@ -192,6 +212,12 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     blogPreviewToken: value.BLOG_PREVIEW_TOKEN?.trim() || null,
     mediaDir: value.MEDIA_DIR?.trim() || 'data/media',
     urlImportAllowLoopback: isProductionLike ? false : value.URL_IMPORT_ALLOW_LOOPBACK,
+    dslKeysDir: value.DSL_KEYS_DIR?.trim() || null,
+    encryptDiagramDocuments: value.DSL_ENCRYPT_DIAGRAM_DOCUMENTS,
+    sessionMaxPerUser: value.SESSION_MAX_PER_USER,
+    cmsReadTokenNext: value.CMS_READ_TOKEN_NEXT?.trim() || null,
+    mainPublishWebhookSecretNext: value.MAIN_PUBLISH_WEBHOOK_SECRET_NEXT?.trim() || null,
+    blogPublishWebhookSecretNext: value.BLOG_PUBLISH_WEBHOOK_SECRET_NEXT?.trim() || null,
   }
 }
 
