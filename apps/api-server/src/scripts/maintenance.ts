@@ -44,6 +44,7 @@ interface CleanupPlan {
   softDeletedDiagrams: number
   softDeletedProjects: number
   adminActionLogs: number
+  staleLoginAttempts: number
 }
 
 async function buildPlan(): Promise<CleanupPlan> {
@@ -60,6 +61,7 @@ async function buildPlan(): Promise<CleanupPlan> {
     softDeletedDiagrams,
     softDeletedProjects,
     adminActionLogs,
+    staleLoginAttempts,
   ] = await Promise.all([
     prisma.verificationCode.count({ where: { createdAt: { lt: verificationCutoff } } }),
     prisma.session.count({ where: { expiresAt: { lt: sessionCutoff } } }),
@@ -71,6 +73,8 @@ async function buildPlan(): Promise<CleanupPlan> {
       where: { deletedAt: { lt: softDeleteCutoff }, NOT: { deletedAt: null } },
     }),
     prisma.adminActionLog.count({ where: { createdAt: { lt: adminLogCutoff } } }),
+    // Phase 6.1：过期的暴力破解计数（锁定早已自然过期，仅清陈旧记录）
+    prisma.loginAttempt.count({ where: { lastFailureAt: { lt: daysAgo(30) } } }),
   ])
 
   return {
@@ -80,6 +84,7 @@ async function buildPlan(): Promise<CleanupPlan> {
     softDeletedDiagrams,
     softDeletedProjects,
     adminActionLogs,
+    staleLoginAttempts,
   }
 }
 
@@ -107,6 +112,7 @@ async function execute(plan: CleanupPlan): Promise<CleanupPlan> {
     softDeletedDiagrams: 0,
     softDeletedProjects: 0,
     adminActionLogs: 0,
+    staleLoginAttempts: 0,
   }
 
   // 顺序执行（出错即中止，不做大事务）
@@ -212,6 +218,12 @@ async function execute(plan: CleanupPlan): Promise<CleanupPlan> {
         .deleteMany({ where: { id: { in: ids } } })
         .then((r: { count: number }) => r.count),
   )
+
+  executed.staleLoginAttempts = await prisma.loginAttempt
+    .deleteMany({
+      where: { lastFailureAt: { lt: daysAgo(30) } },
+    })
+    .then((r: { count: number }) => r.count)
 
   return executed
 }

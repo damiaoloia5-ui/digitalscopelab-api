@@ -24,7 +24,30 @@ export async function createSession(userId: string): Promise<string> {
   await prisma.session.create({
     data: { tokenHash: sha256Hex(token), userId, expiresAt },
   })
+  await enforceSessionCap(userId)
   return token
+}
+
+/**
+ * 单用户会话上限（Phase 6.1）：超出 env.sessionMaxPerUser 时淘汰最旧
+ * （lastSeenAt 最早者）。防止长期重复登录导致会话无限累积。
+ */
+async function enforceSessionCap(userId: string): Promise<void> {
+  const env = getEnv()
+  const sessions = await prisma.session.findMany({
+    where: { userId },
+    orderBy: { lastSeenAt: 'desc' },
+    select: { id: true },
+  })
+  if (sessions.length <= env.sessionMaxPerUser) return
+  const evict = sessions.slice(env.sessionMaxPerUser).map((s) => s.id)
+  await prisma.session.deleteMany({ where: { id: { in: evict } } })
+}
+
+/** 登出该用户全部设备（Phase 6.1：logout all devices） */
+export async function destroyAllSessions(userId: string): Promise<number> {
+  const result = await prisma.session.deleteMany({ where: { userId } })
+  return result.count
 }
 
 export async function getAuthUser(token: string): Promise<AuthUser | null> {

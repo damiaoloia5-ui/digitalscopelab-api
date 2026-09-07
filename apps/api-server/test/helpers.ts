@@ -13,15 +13,28 @@ export function extractSessionCookie(headers: Record<string, unknown>): string {
   return cookie?.split(';')[0] ?? ''
 }
 
-export async function resetDatabase(): Promise<void> {
+/**
+ * 平台侧（SQLite）全量清理——FK 安全顺序。
+ * 必须覆盖所有引用 User 的表（analyticsEvent/adminActionLog/diagram→project/
+ * session/authIdentity），否则跨文件/跨轮次残留会让 user.deleteMany() 外键违规。
+ * 测试文件请统一复用本函数，不要自带局部变体（Phase 4 稳定化决策）。
+ */
+export async function resetPlatformDatabase(): Promise<void> {
   await prisma.analyticsEvent.deleteMany()
+  await prisma.adminActionLog.deleteMany()
+  await prisma.siteConfig.deleteMany()
   await prisma.diagram.deleteMany()
   await prisma.project.deleteMany()
   await prisma.session.deleteMany()
   await prisma.verificationCode.deleteMany()
   await prisma.authIdentity.deleteMany()
   await prisma.user.deleteMany()
+  // Phase 6.1：暴力破解计数（无外键，独立清理）
+  await prisma.loginAttempt.deleteMany()
 }
+
+/** 兼容别名：既有测试文件按 resetDatabase 导入 */
+export const resetDatabase = resetPlatformDatabase
 
 export async function getLatestCode(phone: string): Promise<string> {
   for (let index = mockSms.outbox.length - 1; index >= 0; index -= 1) {

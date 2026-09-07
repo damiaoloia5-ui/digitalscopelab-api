@@ -29,12 +29,15 @@ import {
   verifyPasswordForUser,
 } from './auth.service'
 import { LoginGuard } from './login-guard'
+import { SESSION_COOKIE_NAME } from './auth.policy'
 import {
   clearSessionCookie,
   createSession,
+  destroyAllSessions,
   destroySession,
   setSessionCookie,
 } from './session.service'
+import { parseCookies } from '../../lib/cookies'
 import { resolveEmailProvider, resolveSmsProvider, resolveWechatFlow } from './providers/registry'
 
 /**
@@ -47,6 +50,15 @@ import { resolveEmailProvider, resolveSmsProvider, resolveWechatFlow } from './p
  */
 
 const loginGuard = new LoginGuard()
+
+/**
+ * 登录会话轮换（Phase 6.1）：登录成功重建会话前，销毁请求携带的既有会话
+ * （会话固定防护：旧 token 无论有效性一律作废）。幂等，无 Cookie 时为空操作。
+ */
+async function rotateIncomingSession(req: import('express').Request): Promise<void> {
+  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME]
+  if (token !== undefined && token.length > 0) await destroySession(token)
+}
 
 const phoneSchema = z.string().regex(CN_PHONE_PATTERN, '手机号格式不正确')
 const emailSchema = z.string().email('邮箱格式不正确')
@@ -129,6 +141,7 @@ authRouter.post('/wechat/poll', validate({ body: ticketSchema }), async (req, re
       return
     }
     const user = await loginByWechatTicket(ticket)
+    await rotateIncomingSession(req)
     const token = await createSession(user.id)
     setSessionCookie(res, token)
     logger.info('user_logged_in', { userId: user.id, method: 'wechat', requestId: req.requestId })
@@ -188,6 +201,7 @@ authRouter.post(
     try {
       const { phone, code } = req.validated?.body as { phone: string; code: string }
       const user = await loginByPhoneWithCode(phone, code)
+      await rotateIncomingSession(req)
       const token = await createSession(user.id)
       setSessionCookie(res, token)
       logger.info('user_logged_in', { userId: user.id, method: 'sms', requestId: req.requestId })
@@ -210,7 +224,7 @@ authRouter.post(
     try {
       const { phone, password } = req.validated?.body as { phone: string; password: string }
 
-      const guard = loginGuard.check(phone)
+      const guard = await loginGuard.check(phone, req.ip ?? null)
       if (!guard.allowed) {
         res.set('Retry-After', String(guard.retryAfterSeconds))
         throw new RateLimitError('失败次数过多，请稍后重试')
@@ -219,12 +233,13 @@ authRouter.post(
       const user = await findUserByPhone(phone)
       const valid = user !== null && (await verifyPasswordForUser(user, phone, password))
       if (!valid || user === null) {
-        loginGuard.recordFailure(phone)
+        await loginGuard.recordFailure(phone, req.ip ?? null)
         throw new AuthenticationError('手机号或密码错误')
       }
 
       assertUserActive(user)
-      loginGuard.reset(phone)
+      await loginGuard.reset(phone, req.ip ?? null)
+      await rotateIncomingSession(req)
       const token = await createSession(user.id)
       setSessionCookie(res, token)
       logger.info('user_logged_in', {
@@ -264,6 +279,19 @@ authRouter.post('/logout', requireAuth(), async (req, res, next) => {
     clearSessionCookie(res)
     logger.info('user_logged_out', { userId: currentUser(req).id, requestId: req.requestId })
     sendSuccess(res, { loggedOut: true })
+  } catch (error) {
+    next(error)
+  }
+})
+
+/** 登出全部设备（Phase 6.1：吊销该用户所有会话；当前设备 Cookie 一并清除） */
+authRouter.post('/logout-all', requireAuth(), async (req, res, next) => {
+  try {
+    const userId = currentUser(req).id
+    const revoked = await destroyAllSessions(userId)
+    clearSessionCookie(res)
+    logger.info('user_logged_out_all_devices', { userId, revoked, requestId: req.requestId })
+    sendSuccess(res, { loggedOut: true, revokedSessions: revoked })
   } catch (error) {
     next(error)
   }
