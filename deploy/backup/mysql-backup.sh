@@ -1,35 +1,68 @@
 #!/usr/bin/env bash
-# DigitalScopeLab —— MySQL 备份（dsl_blog + dsl_main，Ecosystem v1 / Phase 8D）
+# DigitalScopeLab —— MySQL 备份（dsl_blog + dsl_main，Ecosystem v1 / Phase 8D；
+# Phase 6.1 起 Envelope 加密落盘 *.sql.gz.age）
 # 建议以 cron 执行（每日）：30 3 * * * /opt/digitalscopelab/deploy/backup/mysql-backup.sh >> /var/log/dsl-mysql-backup.log 2>&1
 #
 # 凭据：不接收命令行参数；使用 ~/.my.cnf 或环境变量（MYSQL_PWD 等由
 # mysqldump 原生支持）。禁止在生产使用 root 常驻应用账号执行本脚本以外
 # 的日常运行（见 mysql-accounts.sql.example 最小权限划分）。
+#
+# 加密（Phase 6.1 硬性要求）：
+# - DSL_KEYS_DIR 指向密钥环目录（/etc/digitalscopelab/keys，root:服务账户 0600）；
+#   配置后备份产物为 <db>-<date>.sql.gz.age（X25519+HKDF+ChaCha20-Poly1305 envelope），
+#   密钥与备份文件物理分离，且绝不 rsync 密钥目录。
+# - 未配置 DSL_KEYS_DIR 时明确降级为明文 .sql.gz 并在日志标记（生产必须配置）。
+# - 异地副本同样为密文（rsync 的是 .age 文件）。
 set -euo pipefail
 
 BACKUP_ROOT="${DSL_MYSQL_BACKUP_ROOT:-/var/backups/digitalscopelab/mysql}"
 DATE="$(date +%Y%m%d-%H%M)"
 RETENTION_DAYS="${DSL_MYSQL_BACKUP_RETENTION_DAYS:-7}"
-REMOTE_TARGET="${DSL_BACKUP_REMOTE_TARGET:-}"   # 可选：rsync 异地目标
+REMOTE_TARGET="${DSL_BACKUP_REMOTE_TARGET:-}"   # 可选：rsync 异地目标（仅密文）
+KEYS_DIR="${DSL_KEYS_DIR:-}"
 
-DATABASES=("${DSL_MYSQL_DATABASES:-dsl_blog dsl_main}")
+# backup-crypto 入口解析（仓库布局 / Release 工件布局）
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -f "${SCRIPT_DIR}/../../apps/api-server/src/scripts/backup-crypto.ts" ]; then
+  SEAL_CMD=(node "${SCRIPT_DIR}/../../apps/api-server/node_modules/tsx/dist/cli.mjs" \
+    "${SCRIPT_DIR}/../../apps/api-server/src/scripts/backup-crypto.ts")
+elif [ -f "${SCRIPT_DIR}/../../api-server/dist/scripts/backup-crypto.js" ]; then
+  SEAL_CMD=(node "${SCRIPT_DIR}/../../api-server/dist/scripts/backup-crypto.js")
+else
+  SEAL_CMD=()
+fi
+
+seal_file() {
+  local gz="$1"
+  if [ -z "${KEYS_DIR}" ]; then
+    echo "!!! WARNING: DSL_KEYS_DIR 未配置——${gz} 以明文保留（生产必须配置密钥环）"
+    return 0
+  fi
+  if [ ${#SEAL_CMD[@]} -eq 0 ]; then
+    echo "!!! ERROR: 未找到 backup-crypto 入口且配置了 DSL_KEYS_DIR——中止（不留明文）" >&2
+    exit 1
+  fi
+  "${SEAL_CMD[@]}" seal --keys "${KEYS_DIR}" --file "${gz}"
+  rm -f "${gz}"
+}
 
 mkdir -p "${BACKUP_ROOT}"
 
-for db in "${DATABASES[@]}"; do
+for db in "${DSL_MYSQL_DATABASES:-dsl_blog dsl_main}"; do
   echo "==> mysqldump ${db}"
   # --single-transaction：InnoDB 一致性快照，不锁表；失败即中止（set -e）
   mysqldump --single-transaction --routines --triggers "${db}" \
     | gzip > "${BACKUP_ROOT}/${db}-${DATE}.sql.gz"
+  seal_file "${BACKUP_ROOT}/${db}-${DATE}.sql.gz"
 done
 
 echo "==> 本地保留 ${RETENTION_DAYS} 天"
-find "${BACKUP_ROOT}" -maxdepth 1 -type f -name "*.sql.gz" -mtime "+${RETENTION_DAYS}" -delete
+find "${BACKUP_ROOT}" -maxdepth 1 -type f \( -name "*.sql.gz" -o -name "*.sql.gz.age" \) -mtime "+${RETENTION_DAYS}" -delete
 
 if [ -n "${REMOTE_TARGET}" ]; then
-  echo "==> 同步异地（保留由远端策略决定）"
+  echo "==> 同步异地（仅密文；密钥目录绝不随备份外发）"
   rsync -a "${BACKUP_ROOT}/" "${REMOTE_TARGET}/"
 fi
 
-echo "==> 备份完成：${BACKUP_ROOT}（${DATE}）"
-echo "!!! 每季度执行一次恢复演练：见工作区 DATABASE_BACKUP_RESTORE_RUNBOOK.md"
+echo "==> 备份完成：${BACKUP_ROOT}（${DATE}；keys=$([ -n "${KEYS_DIR}" ] && echo configured || echo MISSING-plaintext)）"
+echo "!!! 每季度执行一次恢复演练：ENCRYPTED_BACKUP_RESTORE_RUNBOOK.md（decrypt → decompress → restore → integrity）"

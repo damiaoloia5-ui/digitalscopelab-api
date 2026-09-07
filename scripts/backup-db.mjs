@@ -1,19 +1,61 @@
 #!/usr/bin/env node
 /**
- * SQLite 备份（在线安全备份 + gzip + 轮转）。
+ * SQLite 备份（在线安全备份 + gzip + Envelope 加密 + 轮转）。
  *
  * 用法：node scripts/backup-db.mjs [数据库文件路径] [备份目录] [保留份数=7]
  * 路径解析顺序（仓库 / Release 工件两种布局都能跑）：
  *   1. 显式参数
  *   2. DATABASE_URL（file: 相对路径按 prisma/schema.prisma 所在目录解析，与 Prisma 一致）
  *   3. 仓库默认 apps/api-server/prisma/data/dev.db
- * 原理：SQLite `VACUUM INTO` 生成在线一致性快照（等价 .backup），随后 gzip 压缩轮转。
+ * 原理：SQLite `VACUUM INTO` 生成在线一致性快照（等价 .backup），gzip 压缩，
+ *       随后 Envelope 加密（Phase 6.1：DSL_KEYS_DIR 配置时输出 *.sqlite.gz.age，
+ *       密钥与备份分离；未配置密钥环时明确降级为明文并在输出标记——生产
+ *       应配置密钥环，见 ENCRYPTED_BACKUP_RESTORE_RUNBOOK.md）。
  *       无外部 CLI 依赖（跨平台，生产 Linux 同样适用）。
  */
 import { createRequire } from 'node:module'
 import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
+
+function sealIfConfigured(gzPath) {
+  const keysDir = process.env.DSL_KEYS_DIR
+  if (keysDir === undefined || keysDir.length === 0) {
+    return { encrypted: false, file: gzPath }
+  }
+  // 复用 api-server 加密实现（tsx 入口；仓库/工件两种布局）
+  const entry = [
+    'apps/api-server/src/scripts/backup-crypto.ts',
+    'api-server/dist/scripts/backup-crypto.js',
+  ]
+    .map((rel) => path.resolve(rel))
+    .find((abs) => existsSync(abs))
+  if (entry === undefined) {
+    console.error('DSL_KEYS_DIR 已配置但未找到 backup-crypto 入口（先构建或使用仓库布局）')
+    process.exit(1)
+  }
+  const isTs = entry.endsWith('.ts')
+  const command = isTs ? process.execPath : process.execPath
+  const args = isTs
+    ? [
+        path.resolve('apps/api-server/node_modules/tsx/dist/cli.mjs'),
+        entry,
+        'seal',
+        '--keys',
+        keysDir,
+        '--file',
+        gzPath,
+      ]
+    : [entry, 'seal', '--keys', keysDir, '--file', gzPath]
+  const result = spawnSync(command, args, { stdio: 'inherit', env: process.env })
+  if (result.status !== 0) {
+    console.error('备份加密失败（保持明文产物以便人工处置）')
+    process.exit(1)
+  }
+  unlinkSync(gzPath)
+  return { encrypted: true, file: `${gzPath}.age` }
+}
 
 function resolveDatabasePath(explicit) {
   if (explicit !== undefined) return explicit
@@ -70,13 +112,19 @@ try {
   await prisma.$executeRawUnsafe(`VACUUM INTO '${snapshotPath.replace(/\\/g, '/')}'`)
 
   const compressed = gzipSync((await import('node:fs')).readFileSync(snapshotPath))
-  const finalPath = path.join(backupDir, `db-${timestamp}.sqlite.gz`)
-  writeFileSync(finalPath, compressed)
+  const gzPath = path.join(backupDir, `db-${timestamp}.sqlite.gz`)
+  writeFileSync(gzPath, compressed)
   unlinkSync(snapshotPath)
 
-  // 轮转：按名称排序（含时间戳）淘汰最旧
+  const finalArtifact = sealIfConfigured(gzPath)
+  const finalPath = finalArtifact.file
+
+  // 轮转：按名称排序（含时间戳）淘汰最旧（.age 与明文一并纳入清理）
   const backups = readdirSync(backupDir)
-    .filter((name) => name.startsWith('db-') && name.endsWith('.sqlite.gz'))
+    .filter(
+      (name) =>
+        name.startsWith('db-') && (name.endsWith('.sqlite.gz') || name.endsWith('.sqlite.gz.age')),
+    )
     .sort()
   for (const stale of backups.slice(0, Math.max(0, backups.length - keep))) {
     unlinkSync(path.join(backupDir, stale))
@@ -86,6 +134,7 @@ try {
     JSON.stringify({
       ok: true,
       backup: finalPath,
+      encrypted: finalArtifact.encrypted,
       sizeBytes: compressed.length,
       kept: Math.min(backups.length + 1, keep),
       timestamp,
