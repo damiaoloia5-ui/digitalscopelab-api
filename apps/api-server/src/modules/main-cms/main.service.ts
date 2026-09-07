@@ -1,10 +1,9 @@
-import { createHmac } from 'node:crypto'
-
 import { z } from 'zod'
 
 import { getEnv } from '../../config/env'
 import { ConflictError, NotFoundError, ValidationError } from '../../lib/errors'
 import { logger } from '../../lib/logger'
+import { signDslWebhook } from '../../lib/webhook'
 
 import { logAdminAction } from '../admin/audit'
 import { getMainPrisma } from './main.client'
@@ -557,14 +556,15 @@ export async function publishMain(adminId: string) {
         services: bundle.services.length,
         updates: bundle.updates.length,
       })
-      const signature = createHmac('sha256', env.mainPublishWebhookSecret ?? '')
-        .update(payload)
-        .digest('hex')
+      // Phase 6.1：签名覆盖 `${timestamp}:${body}` + X-DSL-Timestamp（接收端 ±5min 防重放）；
+      // 签名密钥轮换期优先 NEXT（接收端双读 CURRENT+NEXT，见 KEY_ROTATION_RUNBOOK.md）。
+      const secret = env.mainPublishWebhookSecretNext ?? env.mainPublishWebhookSecret ?? ''
+      const webhookHeaders = signDslWebhook(secret, String(Math.floor(Date.now() / 1000)), payload)
       const response = await fetch(env.mainPublishWebhookUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-DSL-Signature': `sha256=${signature}`,
+          ...webhookHeaders,
         },
         body: payload,
         signal: AbortSignal.timeout(10_000),

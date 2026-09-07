@@ -1,3 +1,5 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+
 import { Router } from 'express'
 
 import { getEnv } from '../../config/env'
@@ -153,10 +155,25 @@ mainAdminRouter.get('/publish-records', async (_req, res, next) => {
 /** 构建期快照读取（令牌鉴权，供 main 仓 provider 构建拉取） */
 export const mainCmsPublicRouter = Router()
 
+/**
+ * Token 比对（Phase 6.1）：sha256 摘要后 timingSafeEqual（等长摘要，长度不等
+ * 天然安全）；轮换期双值（CURRENT + NEXT）任一命中即通过。
+ */
+export function isValidCmsReadToken(provided: string, env: ReturnType<typeof getEnv>): boolean {
+  const candidates = [env.cmsReadToken, env.cmsReadTokenNext].filter(
+    (value): value is string => value !== null && value.length > 0,
+  )
+  const providedHash = createHash('sha256').update(provided, 'utf8').digest()
+  return candidates.some((candidate) => {
+    const expectedHash = createHash('sha256').update(candidate, 'utf8').digest()
+    return timingSafeEqual(providedHash, expectedHash)
+  })
+}
+
 mainCmsPublicRouter.get('/published', async (req, res, next) => {
   try {
     const token = req.header('X-CMS-Token')
-    if (token === undefined || token !== getEnv().cmsReadToken) {
+    if (token === undefined || !isValidCmsReadToken(token, getEnv())) {
       throw new AuthorizationError('无效的 CMS 读取令牌')
     }
     const bundle = await getPublishedBundle()

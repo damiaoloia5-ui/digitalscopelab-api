@@ -1,9 +1,8 @@
-import { createHmac } from 'node:crypto'
-
 import { pinyin } from 'pinyin-pro'
 
 import { getEnv } from '../../config/env'
 import { logger } from '../../lib/logger'
+import { signDslWebhook } from '../../lib/webhook'
 
 import type {
   BlogCategoryItem,
@@ -448,22 +447,24 @@ async function triggerBlogRebuild(publishContext: {
   slug: string
   publishedAt: string
 }): Promise<string> {
-  const { blogPublishWebhookUrl, blogPublishWebhookSecret } = getEnv()
+  const { blogPublishWebhookUrl, blogPublishWebhookSecret, blogPublishWebhookSecretNext } = getEnv()
   if (blogPublishWebhookUrl === null || blogPublishWebhookSecret === null) {
     return 'skipped'
   }
   const timestamp = Math.floor(Date.now() / 1000).toString()
   const rawBody = JSON.stringify(publishContext)
-  const signature = createHmac('sha256', blogPublishWebhookSecret)
-    .update(`${timestamp}:${rawBody}`)
-    .digest('hex')
+  // Phase 6.1：轮换期签名优先 NEXT（接收端双读 CURRENT+NEXT）；统一走 lib/webhook 约定
+  const webhookHeaders = signDslWebhook(
+    blogPublishWebhookSecretNext ?? blogPublishWebhookSecret,
+    timestamp,
+    rawBody,
+  )
   try {
     const response = await fetch(blogPublishWebhookUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-DSL-Timestamp': timestamp,
-        'X-DSL-Signature': `sha256=${signature}`,
+        ...webhookHeaders,
       },
       body: rawBody,
       signal: AbortSignal.timeout(10_000),
