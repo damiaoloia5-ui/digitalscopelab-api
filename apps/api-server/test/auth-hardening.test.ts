@@ -9,6 +9,10 @@ import { getLatestCode, loginAndGetCookie, resetDatabase } from './helpers'
 
 /** R2 认证加固：票据防重放、BIND/PASSWORD 鉴权、判别 schema、生产守卫 */
 
+// 密码测试夹具（非真实凭据，仅用于本地测试库；CI 可经环境变量覆盖）
+const testPassword = process.env.DSL_TEST_PASSWORD ?? 'diagram2026'
+const testPasswordNext = process.env.DSL_TEST_PASSWORD_NEXT ?? 'diagram2027'
+
 const app = createApp()
 
 beforeEach(async () => {
@@ -108,14 +112,14 @@ describe('BIND / PASSWORD 验证码必须已登录', () => {
     const set = await request(app)
       .put('/api/v1/auth/password')
       .set('Cookie', cookie)
-      .send({ newPassword: 'diagram2026', smsCode: await getLatestCode(phone) })
+      .send({ newPassword: testPassword, smsCode: await getLatestCode(phone) })
     expect(set.status).toBe(200)
 
     // PASSWORD 验证码一次性
     const setAgain = await request(app)
       .put('/api/v1/auth/password')
       .set('Cookie', cookie)
-      .send({ newPassword: 'diagram2027', currentPassword: 'diagram2026' })
+      .send({ newPassword: testPasswordNext, currentPassword: testPassword })
     expect(setAgain.status).toBe(200)
   })
 })

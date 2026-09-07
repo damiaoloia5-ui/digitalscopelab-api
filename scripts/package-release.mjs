@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * 发布包打包（C1 修正版）：构建产物 + 部署清单 → 可独立部署的 bundle。
+ * 发布包打包（api 仓，ADR-026 拆分后）：api-server 构建产物 + 部署清单 → 可独立部署 bundle。
+ * 前端 dist 打包已迁移至 digitalscopelab-diagram / digitalscopelab-admin 仓各自脚本。
  *
  * 关键修正（相对 v0.11 版本）：
  * 1. prisma/data 只保留空目录 + .gitkeep——绝不打包 dev.db/test.db/WAL/SHM；
@@ -31,9 +32,6 @@ const ROOT = process.cwd()
 const REQUIRED = [
   'apps/api-server/dist/index.js',
   'apps/api-server/dist/scripts/maintenance-cli.js',
-  'apps/main-web/dist/index.html',
-  'apps/diagram-web/dist/index.html',
-  'apps/admin-web/dist/index.html',
 ]
 
 /** 复制目录，支持按文件排除（数据库等） */
@@ -141,7 +139,7 @@ function main() {
   }
 
   const version = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
-  const bundleName = `digitalscopelab-release-v${version}`
+  const bundleName = `digitalscopelab-api-release-v${version}`
   const bundleDir = path.join(OUT_DIR, bundleName)
   if (existsSync(bundleDir)) rmSync(bundleDir, { recursive: true, force: true })
 
@@ -176,11 +174,6 @@ function main() {
     shell: process.platform === 'win32',
   })
 
-  // Web 静态文件
-  for (const app of ['main-web', 'diagram-web', 'admin-web']) {
-    copyDir(path.join(ROOT, `apps/${app}/dist`), path.join(bundleDir, `web/${app}`))
-  }
-
   // 运维脚本与部署配置
   mkdirSync(path.join(bundleDir, 'scripts'), { recursive: true })
   for (const script of [
@@ -211,30 +204,11 @@ function main() {
   writeFileSync(
     path.join(bundleDir, 'VERSION.json'),
     JSON.stringify(
-      { name: 'digitalscopelab-release', version, node: '>=20', apiPort: 3000 },
+      { name: 'digitalscopelab-api-release', version, node: '>=20', apiPort: 3000 },
       null,
       2,
     ),
   )
-
-  // Staging 配置校验（ADR-018）：staging 模板不得引用生产 API（防 Staging→Production 串环境）
-  for (const app of ['main-web', 'diagram-web', 'admin-web']) {
-    const stagingConfig = path.join(bundleDir, `web/${app}/config.staging.js`)
-    if (existsSync(stagingConfig)) {
-      const text = readFileSync(stagingConfig, 'utf8')
-      if (text.includes('api.digitalscopelab.com')) {
-        rmSync(bundleDir, { recursive: true, force: true })
-        console.error(
-          JSON.stringify(
-            { ok: false, violation: `web/${app}/config.staging.js 引用了生产 API 地址` },
-            null,
-            2,
-          ),
-        )
-        process.exit(1)
-      }
-    }
-  }
 
   // 硬审计（失败即中止并清理，不产出工件）
   const { counts, violations } = auditBundle(bundleDir)

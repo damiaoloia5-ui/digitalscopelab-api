@@ -10,6 +10,11 @@ import { extractSessionCookie, getLatestCode, loginAndGetCookie, resetDatabase }
  * 验证码从 Mock 发件箱读取，不依赖任何外部服务。
  */
 
+// 密码测试夹具（非真实凭据，仅用于本地测试库；CI 可经环境变量覆盖）
+const testPassword = process.env.DSL_TEST_PASSWORD ?? 'diagram2026'
+const testPasswordNext = process.env.DSL_TEST_PASSWORD_NEXT ?? 'diagram2027'
+const testPasswordWrong = process.env.DSL_TEST_PASSWORD_WRONG ?? 'wrong-pass-1'
+
 const app = createApp()
 
 beforeEach(async () => {
@@ -125,7 +130,7 @@ describe('密码设置与密码登录', () => {
     const noCode = await request(app)
       .put('/api/v1/auth/password')
       .set('Cookie', cookie)
-      .send({ newPassword: 'diagram2026' })
+      .send({ newPassword: testPassword })
     expect(noCode.status).toBe(400)
     expect(noCode.body.error.code).toBe('VALIDATION_ERROR')
 
@@ -134,13 +139,13 @@ describe('密码设置与密码登录', () => {
     const set = await request(app)
       .put('/api/v1/auth/password')
       .set('Cookie', cookie)
-      .send({ newPassword: 'diagram2026', smsCode: await getLatestCode(phone) })
+      .send({ newPassword: testPassword, smsCode: await getLatestCode(phone) })
     expect(set.status).toBe(200)
 
     // 密码登录
     const login = await request(app)
       .post('/api/v1/auth/password/login')
-      .send({ phone, password: 'diagram2026' })
+      .send({ phone, password: testPassword })
     expect(login.status).toBe(200)
     expect(login.body.data.identities[0].hasPassword).toBe(true)
 
@@ -158,18 +163,18 @@ describe('密码设置与密码登录', () => {
     await request(app)
       .put('/api/v1/auth/password')
       .set('Cookie', cookie)
-      .send({ newPassword: 'diagram2026', smsCode: await getLatestCode(lockPhone) })
+      .send({ newPassword: testPassword, smsCode: await getLatestCode(lockPhone) })
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const wrong = await request(app)
         .post('/api/v1/auth/password/login')
-        .send({ phone: lockPhone, password: 'wrong-pass-1' })
+        .send({ phone: lockPhone, password: testPasswordWrong })
       expect(wrong.status).toBe(401)
     }
 
     const locked = await request(app)
       .post('/api/v1/auth/password/login')
-      .send({ phone: lockPhone, password: 'diagram2026' })
+      .send({ phone: lockPhone, password: testPassword })
     expect(locked.status).toBe(429)
   })
 
@@ -179,30 +184,30 @@ describe('密码设置与密码登录', () => {
     await request(app)
       .put('/api/v1/auth/password')
       .set('Cookie', cookie)
-      .send({ newPassword: 'diagram2026', smsCode: await getLatestCode(phone) })
+      .send({ newPassword: testPassword, smsCode: await getLatestCode(phone) })
 
     const wrongCurrent = await request(app)
       .put('/api/v1/auth/password')
       .set('Cookie', cookie)
-      .send({ newPassword: 'diagram2027', currentPassword: 'not-the-old-1' })
+      .send({ newPassword: testPasswordNext, currentPassword: testPasswordWrong })
     expect(wrongCurrent.status).toBe(401)
 
     const correct = await request(app)
       .put('/api/v1/auth/password')
       .set('Cookie', cookie)
-      .send({ newPassword: 'diagram2027', currentPassword: 'diagram2026' })
+      .send({ newPassword: testPasswordNext, currentPassword: testPassword })
     expect(correct.status).toBe(200)
 
     const relogin = await request(app)
       .post('/api/v1/auth/password/login')
-      .send({ phone, password: 'diagram2027' })
+      .send({ phone, password: testPasswordNext })
     expect(relogin.status).toBe(200)
   })
 
   it('未登录设置密码返回 401', async () => {
     const response = await request(app)
       .put('/api/v1/auth/password')
-      .send({ newPassword: 'diagram2026', smsCode: '123456' })
+      .send({ newPassword: testPassword, smsCode: '123456' })
     expect(response.status).toBe(401)
   })
 })

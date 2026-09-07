@@ -1,8 +1,8 @@
 {
-  "name": "digitalscopelab-platform",
+  "name": "digitalscopelab-api",
   "version": "0.12.1",
   "private": true,
-  "description": "DigitalScopeLab 平台工程 Monorepo：主站、DigitalScope Diagram、管理后台与统一 API 服务",
+  "description": "DigitalScopeLab 统一 API 服务（api.digitalscopelab.com）：认证 / Diagram 云端 / Blog CMS / Main CMS / 分析",
   "type": "module",
   "engines": {
     "node": ">=20.0.0"
@@ -11,14 +11,9 @@
   "scripts": {
     "postinstall": "node scripts/sync-version.mjs",
     "dev": "pnpm -r --parallel dev",
-    "dev:main": "pnpm --filter @digitalscopelab/main-web dev",
-    "dev:diagram": "pnpm --filter @digitalscopelab/diagram-web dev",
-    "dev:admin": "pnpm --filter @digitalscopelab/admin-web dev",
     "dev:api": "pnpm --filter @digitalscopelab/api-server dev",
     "build": "pnpm -r build",
-    "build:staging": "pnpm -r build:staging",
     "verify:production-build": "node scripts/verify-production-build.mjs",
-    "verify:release-config": "node scripts/verify-release-config.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

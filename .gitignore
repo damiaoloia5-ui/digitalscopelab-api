@@ -18,6 +18,8 @@ releases/
 # 本地数据库（SQLite）
 *.db
 *.db-journal
+*.db-shm
+*.db-wal
 apps/api-server/prisma/data/
 apps/api-server/data/
 

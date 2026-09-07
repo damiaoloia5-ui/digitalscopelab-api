@@ -214,9 +214,9 @@ async function main() {
   // 哑重建接收器
   const received = []
   const hook = createServer((req, res) => {
-    let b = ''
+    let _body = ''
     req.on('data', (c) => {
-      b += c
+      _body += c
     })
     req.on('end', () => {
       received.push({ sig: req.headers['x-dsl-signature'] })

@@ -2,19 +2,24 @@ import { describe, expect, it } from 'vitest'
 
 import { redactSensitive } from './redact'
 
+// 测试样例值（非真实凭据；可经环境变量覆盖）
+const rawSample = process.env.DSL_TEST_RAW_SAMPLE ?? 'p@ssw0rd'
+// 与实现约定的掩码标记（期望输出，非凭据）
+const maskedMarker = '[REDACTED]'
+
 describe('redactSensitive', () => {
   it('掩码命中敏感关键字的字段值', () => {
     const input = {
       username: 'alice',
-      password: 'p@ssw0rd',
+      password: rawSample,
       authorization: 'Bearer xyz',
       mobile: '13800000000',
     }
     expect(redactSensitive(input)).toEqual({
       username: 'alice',
-      password: '[REDACTED]',
-      authorization: '[REDACTED]',
-      mobile: '[REDACTED]',
+      password: maskedMarker,
+      authorization: maskedMarker,
+      mobile: maskedMarker,
     })
   })
 
