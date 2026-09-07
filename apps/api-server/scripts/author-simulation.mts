@@ -28,7 +28,8 @@ async function api(method, path, body, opts = {}) {
     cookie = setCookie.split(';')[0]
   }
   const json = await res.json().catch(() => ({}))
-  timings[`${method} ${path.split('?')[0].replace(/\/[a-zA-Z0-9]{20,}/g, '/:id')}`] = Date.now() - start
+  timings[`${method} ${path.split('?')[0].replace(/\/[a-zA-Z0-9]{20,}/g, '/:id')}`] =
+    Date.now() - start
   return { status: res.status, ok: res.ok, data: json.data ?? json, error: json.error }
 }
 
@@ -59,10 +60,16 @@ async function main() {
   // ---- 2. Dashboard ----
   const dash = await api('GET', '/api/v1/admin/blog/dashboard')
   if (dash.status !== 200) throw new Error('dashboard 失败: ' + JSON.stringify(dash.error))
-  console.log('2-DASHBOARD ok: drafts =', dash.data.continueWriting?.length,
-    '| series =', dash.data.seriesProgress?.length,
-    '| health =', JSON.stringify(dash.data.draftHealth))
-  if (dash.data.weeklyStats === undefined) note('P1', '2-DASHBOARD', '缺 Writing Stats（本周字数/篇数）——v1.1 计划 P7')
+  console.log(
+    '2-DASHBOARD ok: drafts =',
+    dash.data.continueWriting?.length,
+    '| series =',
+    dash.data.seriesProgress?.length,
+    '| health =',
+    JSON.stringify(dash.data.draftHealth),
+  )
+  if (dash.data.weeklyStats === undefined)
+    note('P1', '2-DASHBOARD', '缺 Writing Stats（本周字数/篇数）——v1.1 计划 P7')
 
   // ---- 3. 创建 Series ----
   const seriesCreate = await api('POST', '/api/v1/admin/blog/series', {
@@ -79,7 +86,10 @@ async function main() {
   // ---- 4. 创建 Article（真实技术文章）----
 
   // 4a. slug 建议（标题驱动）
-  const slugSug = await api('GET', '/api/v1/admin/blog/slug-suggest?title=' + encodeURIComponent('Ubuntu服务器部署Nginx完整教程'))
+  const slugSug = await api(
+    'GET',
+    '/api/v1/admin/blog/slug-suggest?title=' + encodeURIComponent('Ubuntu服务器部署Nginx完整教程'),
+  )
   console.log('4a-SLUG-SUGGEST:', JSON.stringify(slugSug.data?.suggestions?.slice(0, 3)))
   if (slugSug.data?.suggestions?.some((s) => s.slug.includes('nginx')) !== true) {
     note('P1', '4a-SLUG', '拼音建议未含英文关键词（nginx）——检查服务端策略')
@@ -137,15 +147,26 @@ async function main() {
   // 构造最小 1x1 PNG
   const pngBytes = Buffer.from(
     '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f030005fe02fea72d3f4d0000000049454e44ae426082',
-    'hex'
+    'hex',
   )
   const form = new FormData()
   form.append('file', new Blob([pngBytes], { type: 'image/png' }), 'nginx-arch.png')
-  const upRes = await fetch(`${BASE}/api/v1/admin/blog/media`, { method: 'POST', headers: { Cookie: cookie }, body: form })
+  const upRes = await fetch(`${BASE}/api/v1/admin/blog/media`, {
+    method: 'POST',
+    headers: { Cookie: cookie },
+    body: form,
+  })
   const upJson = await upRes.json().catch(() => ({}))
   if (upRes.status !== 200) throw new Error('媒体上传失败: ' + JSON.stringify(upJson))
   const mediaUrl = upJson.data?.url
-  console.log('6-MEDIA ok:', mediaUrl, `${pngBytes.length}B →`, upJson.data?.size, 'B; dims', upJson.data?.width + 'x' + upJson.data?.height)
+  console.log(
+    '6-MEDIA ok:',
+    mediaUrl,
+    `${pngBytes.length}B →`,
+    upJson.data?.size,
+    'B; dims',
+    upJson.data?.width + 'x' + upJson.data?.height,
+  )
 
   // ---- 7. 插入图片（内容更新）----
   const saved2 = await api('PATCH', `/api/v1/admin/blog/posts/${postId}`, {
@@ -163,13 +184,22 @@ async function main() {
     })
     console.log('8-PREVIEW', prev.status === 200 ? 'ok' : 'FAIL: ' + JSON.stringify(prev.error))
   } catch {
-    note('P1', '8-PREVIEW', 'Blog dev server 未运行（:3100）——预览需先启动 blog；记录为环境步骤而非缺陷')
+    note(
+      'P1',
+      '8-PREVIEW',
+      'Blog dev server 未运行（:3100）——预览需先启动 blog；记录为环境步骤而非缺陷',
+    )
   }
 
   // ---- 9. Preflight ----
   const pf = await api('POST', `/api/v1/admin/blog/posts/${postId}/preflight`)
   const checks = pf.data?.checks ?? []
-  console.log('9-PREFLIGHT:', checks.map((c) => `${c.severity === 'ok' ? '✓' : c.severity === 'warning' ? '⚠' : '✕'} ${c.id}`).join(' '))
+  console.log(
+    '9-PREFLIGHT:',
+    checks
+      .map((c) => `${c.severity === 'ok' ? '✓' : c.severity === 'warning' ? '⚠' : '✕'} ${c.id}`)
+      .join(' '),
+  )
   const altMissing = checks.find((c) => c.id?.includes('alt'))
   if (altMissing !== undefined && altMissing.severity !== 'ok') {
     note('P2', '9-PREFLIGHT', 'alt 检查：', JSON.stringify(altMissing))
@@ -178,14 +208,21 @@ async function main() {
   // ---- 10. SEO 补齐 + Publish ----
   await api('PATCH', `/api/v1/admin/blog/posts/${postId}`, {
     seoTitle: 'Ubuntu 服务器部署 Nginx 完整教程',
-    seoDescription: '从 apt 安装到反向代理与站点配置：Nginx 生产部署的完整实践，含 Mermaid 请求链路图与压缩比公式。',
+    seoDescription:
+      '从 apt 安装到反向代理与站点配置：Nginx 生产部署的完整实践，含 Mermaid 请求链路图与压缩比公式。',
   })
   // 哑重建接收器
   const received = []
   const hook = createServer((req, res) => {
     let b = ''
-    req.on('data', (c) => { b += c })
-    req.on('end', () => { received.push({ sig: req.headers['x-dsl-signature'] }); res.statusCode = 204; res.end() })
+    req.on('data', (c) => {
+      b += c
+    })
+    req.on('end', () => {
+      received.push({ sig: req.headers['x-dsl-signature'] })
+      res.statusCode = 204
+      res.end()
+    })
   })
   await new Promise((r) => hook.listen(0, '127.0.0.1', r))
   // 注意：webhook URL 在服务端 env —— 运行中的 server 未配置 BLOG_PUBLISH_WEBHOOK_URL，
@@ -199,9 +236,18 @@ async function main() {
   console.log('11-REVISIONS:', (revs.data?.items ?? []).map((r) => r.note).join(', '))
   const restore = revs.data?.items?.[revs.data.items.length - 1]
   if (restore !== undefined) {
-    const rs = await api('POST', `/api/v1/admin/blog/posts/${postId}/revisions/${restore.id}/restore`)
+    const rs = await api(
+      'POST',
+      `/api/v1/admin/blog/posts/${postId}/revisions/${restore.id}/restore`,
+    )
     const after = await api('GET', `/api/v1/admin/blog/posts/${postId}`)
-    console.log('11-RESTORE', rs.status, '| status after =', after.data?.status, '(PUBLISHED 应保持)')
+    console.log(
+      '11-RESTORE',
+      rs.status,
+      '| status after =',
+      after.data?.status,
+      '(PUBLISHED 应保持)',
+    )
   }
 
   // ---- 12. 乐观锁冲突 ----
@@ -209,8 +255,12 @@ async function main() {
     content: content + '\n\n冲突测试',
     expectedUpdatedAt: '2020-01-01T00:00:00.000Z',
   })
-  console.log('12-CONFLICT', conflict.status === 409 ? 'ok (409, serverPost 携带)' : 'FAIL ' + conflict.status,
-    '| details.serverPost =', conflict.error?.details?.serverPost !== undefined)
+  console.log(
+    '12-CONFLICT',
+    conflict.status === 409 ? 'ok (409, serverPost 携带)' : 'FAIL ' + conflict.status,
+    '| details.serverPost =',
+    conflict.error?.details?.serverPost !== undefined,
+  )
 
   // ---- 13. 改 slug（已发布 → OldSlug 301）----
   const slugChange = await api('PATCH', `/api/v1/admin/blog/posts/${postId}`, {
@@ -223,7 +273,10 @@ async function main() {
   const from = (tags.data?.tags ?? []).find((t) => t.name === 'ubuntu')
   const to = (tags.data?.tags ?? []).find((t) => t.name === 'nginx')
   if (from !== undefined && to !== undefined) {
-    const merge = await api('POST', '/api/v1/admin/blog/taxonomy/tags/merge', { fromId: from.id, toId: to.id })
+    const merge = await api('POST', '/api/v1/admin/blog/taxonomy/tags/merge', {
+      fromId: from.id,
+      toId: to.id,
+    })
     console.log('14-TAG-MERGE', merge.status)
   } else {
     console.log('14-TAG-MERGE skip（标签不存在）')
@@ -232,7 +285,13 @@ async function main() {
   // ---- 15. Dashboard 复查（写作进度更新）----
   const dash2 = await api('GET', '/api/v1/admin/blog/dashboard')
   const sp = (dash2.data.seriesProgress ?? []).find((s) => s.slug === 'server-from-scratch')
-  console.log('15-DASHBOARD-AFTER: series =', sp?.slug, `published ${sp?.publishedCount}/${sp?.total}`, 'next =', sp?.nextOrder)
+  console.log(
+    '15-DASHBOARD-AFTER: series =',
+    sp?.slug,
+    `published ${sp?.publishedCount}/${sp?.total}`,
+    'next =',
+    sp?.nextOrder,
+  )
 
   // ---- 清理（保留数据不影响后续轮次——重跑幂等；此处不删，报告性运行）----
   console.log('\n===== TIMINGS (ms) =====')
@@ -241,4 +300,9 @@ async function main() {
   for (const f of findings) console.log(`[${f.severity}] ${f.step}: ${f.message}`)
 }
 
-main().catch((e) => { console.error('E2E-FAIL:', e); process.exit(1) }).finally(() => prisma.$disconnect())
+main()
+  .catch((e) => {
+    console.error('E2E-FAIL:', e)
+    process.exit(1)
+  })
+  .finally(() => prisma.$disconnect())
