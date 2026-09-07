@@ -6,7 +6,7 @@
  */
 
 const SENSITIVE_KEY_PATTERN =
-  /(password|passwd|secret|token|authorization|cookie|session|credential|api[-_]?key|access[-_]?key|private[-_]?key|phone|mobile|email|identifier|target)/i
+  /(password|passwd|secret|token|authorization|cookie|session|credential|api[-_]?key|access[-_]?key|private[-_]?key|phone|mobile|email|identifier|target|wrapped[-_]?key|dek|lookup[-_]?key|master[-_]?key|keyring)/i
 
 /** 自由文本搜索键：无法判定内容的 PII 面——记录存在性与长度，不记录原文 */
 const FREE_TEXT_QUERY_KEY_PATTERN = /^(search|q|query|keyword|keywords)$/i
