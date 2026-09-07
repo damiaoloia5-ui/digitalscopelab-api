@@ -128,6 +128,22 @@ importers:
         specifier: ^3.1.2
         version: 3.2.7(@types/node@22.20.1)(happy-dom@20.14.0)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.23.13)
 
+  packages/api-client:
+    dependencies:
+      '@digitalscopelab/types':
+        specifier: workspace:*
+        version: link:../types
+    devDependencies:
+      '@digitalscopelab/config':
+        specifier: workspace:*
+        version: link:../config
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.1.2
+        version: 3.2.7(@types/node@22.20.1)(happy-dom@20.14.0)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.23.13)
+
   packages/config:
     devDependencies:
       typescript:

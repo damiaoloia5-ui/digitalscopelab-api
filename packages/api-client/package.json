@@ -1,0 +1,21 @@
+{
+  "name": "@digitalscopelab/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DigitalScopeLab 统一 API 客户端（fetch 封装：信封解包、错误归一、Cookie 会话）",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@digitalscopelab/types": "workspace:*"
+  },
+  "devDependencies": {
+    "@digitalscopelab/config": "workspace:*",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.2"
+  }
+}
