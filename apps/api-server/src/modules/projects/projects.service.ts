@@ -1,5 +1,6 @@
 import { deserializeDocument, serializeDocument } from '@digitalscopelab/diagram-core'
 
+import { documentWriteFields, openStoredDocument } from '../../lib/document-crypto'
 import { prisma } from '../../lib/prisma'
 import { NotFoundError, ValidationError } from '../../lib/errors'
 
@@ -137,7 +138,7 @@ export async function createDiagram(
       projectId: project.id,
       type: parsed.type,
       title,
-      document: serializeDocument(parsed),
+      ...documentWriteFields(serializeDocument(parsed)),
       version: parsed.version,
     },
   })
@@ -155,6 +156,15 @@ function readStoredDocument(stored: string): unknown {
   }
 }
 
+/** 双读（Phase 6.1）：encDocument 优先（解密），否则 legacy document */
+function readDiagramDocument(row: {
+  document: string
+  encDocument: string | null
+  documentEncryptedAt: Date | null
+}): unknown {
+  return readStoredDocument(openStoredDocument(row))
+}
+
 export async function getDiagram(userId: string, diagramId: string): Promise<DiagramDetail> {
   const diagram = await prisma.diagram.findFirst({
     where: { id: diagramId, deletedAt: null },
@@ -163,7 +173,7 @@ export async function getDiagram(userId: string, diagramId: string): Promise<Dia
   if (diagram === null || diagram.project.deletedAt !== null || diagram.project.userId !== userId) {
     throw new NotFoundError('图表不存在')
   }
-  return { ...toDiagramSummary(diagram), document: readStoredDocument(diagram.document) }
+  return { ...toDiagramSummary(diagram), document: readDiagramDocument(diagram) }
 }
 
 export async function updateDiagram(
@@ -183,16 +193,22 @@ export async function updateDiagram(
     throw new NotFoundError('图表不存在')
   }
 
-  const data: { title?: string; document?: string; version?: number } = {}
+  const data: {
+    title?: string
+    document?: string
+    encDocument?: string | null
+    documentEncryptedAt?: Date | null
+    version?: number
+  } = {}
   if (input.title !== undefined) data.title = input.title
   if (input.document !== undefined) {
     const parsed = validateDocumentPayload(input.document)
-    data.document = serializeDocument(parsed)
+    Object.assign(data, documentWriteFields(serializeDocument(parsed)))
     data.version = parsed.version
   }
 
   const diagram = await prisma.diagram.update({ where: { id: existing.id }, data })
-  return { ...toDiagramSummary(diagram), document: readStoredDocument(diagram.document) }
+  return { ...toDiagramSummary(diagram), document: readDiagramDocument(diagram) }
 }
 
 export async function deleteDiagram(userId: string, diagramId: string): Promise<void> {

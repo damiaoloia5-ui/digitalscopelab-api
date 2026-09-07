@@ -104,16 +104,36 @@ model Diagram {
   /// 图类型（当前仅 ER）
   type      String    @default("ER")
   title     String
-  /// DiagramDocument 序列化 JSON
+  /// DiagramDocument 序列化 JSON（legacy 明文列；Phase 6.1 起新写入走 encDocument，
+  /// 双读期作回滚备份；删除本列须生产迁移验证后单独裁决）
   document  String
   /// 冗余自 document.version，便于未来按版本统计
   version   Int       @default(1)
+  /// Envelope 加密文档（Phase 6.1；JSON：ciphertext/nonce/wrappedKey/keyVersion/algorithm）
+  encDocument         String?
+  documentEncryptedAt DateTime?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
   project   Project   @relation(fields: [projectId], references: [id])
 
   @@index([projectId, updatedAt])
+}
+
+/// 密码登录暴力破解防护（Phase 6.1：进程内 → 持久化；账号 + IP 双维度，重启安全）
+model LoginAttempt {
+  id            String    @id @default(cuid())
+  /// `PHONE:<手机号>` 或 `IP:<地址>`
+  subject       String
+  /// PHONE | IP
+  subjectType   String
+  failures      Int       @default(0)
+  /// 连续锁定次数（指数退避：lockMs * 2^(lockStreak-1)，封顶）
+  lockStreak    Int       @default(0)
+  lockedUntil   DateTime?
+  lastFailureAt DateTime  @default(now())
+
+  @@unique([subjectType, subject])
 }
 
 /// 管理员操作审计（P10；Phase 2 起增加 product 维度，历史行回填 platform）
