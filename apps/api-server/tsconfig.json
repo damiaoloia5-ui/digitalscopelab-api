@@ -1,4 +1,7 @@
 {
   "extends": "@digitalscopelab/config/tsconfig/node-app.json",
-  "include": ["src/**/*", "test/**/*", "tsup.config.ts"]
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src/**/*", "test/**/*", "scripts/init-admin-password.mts", "tsup.config.ts"]
 }
