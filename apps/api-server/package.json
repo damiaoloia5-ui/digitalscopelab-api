@@ -22,6 +22,7 @@
     "db:blog:generate": "prisma generate --schema prisma-blog/schema.prisma",
     "db:blog:push": "prisma db push --schema prisma-blog/schema.prisma",
     "db:main:generate": "prisma generate --schema prisma-main/schema.prisma",
+    "db:main:migrate": "prisma migrate deploy --schema prisma-main/schema.prisma",
     "db:main:push": "prisma db push --schema prisma-main/schema.prisma"
   },
   "dependencies": {

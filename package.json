@@ -22,6 +22,7 @@
     "test:watch": "vitest",
     "db:generate": "pnpm --filter @digitalscopelab/api-server db:generate",
     "db:push": "pnpm --filter @digitalscopelab/api-server db:push",
+    "db:main:migrate": "pnpm --filter @digitalscopelab/api-server db:main:migrate",
     "db:migrate": "pnpm --filter @digitalscopelab/api-server db:migrate",
     "db:migrate:dev": "pnpm --filter @digitalscopelab/api-server db:migrate:dev",
     "db:studio": "pnpm --filter @digitalscopelab/api-server db:studio",
