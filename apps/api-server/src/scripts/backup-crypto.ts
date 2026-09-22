@@ -9,12 +9,12 @@ import { getKeyring, resetKeyringSingletonForTest } from '../lib/keyring'
  * 备份文件 Envelope 加密 CLI（Phase 6.1 / ENCRYPTED_BACKUP_RESTORE_RUNBOOK.md）。
  *
  *   tsx src/scripts/backup-crypto.ts seal   --keys <dir> --file backup.sqlite.gz
- *   tsx src/scripts/backup-crypto.ts open   --keys <dir> --file backup.sqlite.gz.age
- *   tsx src/scripts/backup-crypto.ts drill  --keys <dir> --file backup.sqlite.gz.age   # 解密+解压+完整性抽查
+ *   tsx src/scripts/backup-crypto.ts open   --keys <dir> --file backup.sqlite.gz.dslenc
+ *   tsx src/scripts/backup-crypto.ts drill  --keys <dir> --file backup.sqlite.gz.dslenc   # 解密+解压+完整性抽查
  *
- * - seal：读取任意（已 gzip）备份文件 → envelope 加密 → 写 <file>.age（JSON）。
+ * - seal：读取任意（已 gzip）备份文件 → envelope 加密 → 写 <file>.dslenc（JSON；DigitalScope Envelope Format v1——非标准 age 工具格式，见 ADR-028）。
  *   活跃 recipient 全量封装（多接收方=轮换重叠），purpose='backup'。
- * - open：解密 + 解压校验（gzip magic），写回去掉 .age 的路径。
+ * - open：解密 + 解压校验（gzip magic），写回去掉 .dslenc（与 .gz）的路径。
  * - 私钥仅经 --keys 目录（仓外）；绝不入库/备份目标/日志。
  */
 
@@ -55,7 +55,7 @@ if (mode === 'seal') {
     console.error('往返校验失败：拒绝写出该备份')
     process.exit(1)
   }
-  const out = `${file}.age`
+  const out = `${file}.dslenc`
   writeFileSync(out, encodeEnvelope(envelope))
   console.log(`✓ sealed → ${out}（alg=${envelope.alg} recipients=${envelope.recipients.length}）`)
   process.exit(0)
@@ -63,11 +63,14 @@ if (mode === 'seal') {
 
 const envelope = decodeEnvelope(readFileSync(file, 'utf8'))
 const decrypted = openWith(envelope, keyring.resolver())
-const decompressed = gunzipSync(decrypted)
-const gzipMagicOk = decompressed.length > 0
+// Phase 6.7 审计修复：gzip 魔数（1f 8b）在「解压前」密文明文上校验（此前
+// 仅 length>0 形同虚设）；open 输出为已解压内容，文件名须同时剥去 .gz 后缀——
+// 此前保留 .gz 会让 Runbook 的后续 gunzip 步骤误判文件损坏。
+const gzipMagicOk = decrypted.length > 1 && decrypted[0] === 0x1f && decrypted[1] === 0x8b
+const decompressed = gzipMagicOk ? gunzipSync(decrypted) : decrypted
 
 if (mode === 'open') {
-  const out = file.replace(/\.age$/, '')
+  const out = file.replace(/\.dslenc$/, '').replace(/\.gz$/, '')
   writeFileSync(out, decompressed)
   console.log(
     `✓ opened → ${out}（${decompressed.length} bytes，gzip 解压${gzipMagicOk ? '成功' : '失败'}）`,

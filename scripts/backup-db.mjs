@@ -8,7 +8,7 @@
  *   2. DATABASE_URL（file: 相对路径按 prisma/schema.prisma 所在目录解析，与 Prisma 一致）
  *   3. 仓库默认 apps/api-server/prisma/data/dev.db
  * 原理：SQLite `VACUUM INTO` 生成在线一致性快照（等价 .backup），gzip 压缩，
- *       随后 Envelope 加密（Phase 6.1：DSL_KEYS_DIR 配置时输出 *.sqlite.gz.age，
+ *       随后 Envelope 加密（Phase 6.1：DSL_KEYS_DIR 配置时输出 *.sqlite.gz.dslenc，
  *       密钥与备份分离；未配置密钥环时明确降级为明文并在输出标记——生产
  *       应配置密钥环，见 ENCRYPTED_BACKUP_RESTORE_RUNBOOK.md）。
  *       无外部 CLI 依赖（跨平台，生产 Linux 同样适用）。
@@ -54,7 +54,7 @@ function sealIfConfigured(gzPath) {
     process.exit(1)
   }
   unlinkSync(gzPath)
-  return { encrypted: true, file: `${gzPath}.age` }
+  return { encrypted: true, file: `${gzPath}.dslenc` }
 }
 
 function resolveDatabasePath(explicit) {
@@ -78,6 +78,21 @@ const args = process.argv.slice(2)
 const databasePath = resolveDatabasePath(args[0])
 const backupDir = args[1] ?? 'backups'
 const keep = Number.parseInt(args[2] ?? '7', 10)
+
+// Phase 6.7 审计修复（fail-closed）：生产环境未配置密钥环时禁止产生明文备份——
+// 直接非零退出，不落任何产物。开发/测试环境保留显式明文降级（输出中标记）。
+const isProductionEnv =
+  process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production'
+const keysConfigured =
+  typeof process.env.DSL_KEYS_DIR === 'string' && process.env.DSL_KEYS_DIR.length > 0
+if (isProductionEnv && !keysConfigured) {
+  console.error(
+    '[backup] 拒绝执行：NODE_ENV/APP_ENV=production 且未配置 DSL_KEYS_DIR——' +
+      '生产备份必须使用密钥环加密（Envelope *.dslenc）。配置 /etc/digitalscopelab/keys 后重试；' +
+      '开发/测试环境请显式 unset NODE_ENV 或设置 DSL_KEYS_DIR。',
+  )
+  process.exit(1)
+}
 
 if (!existsSync(databasePath)) {
   console.error(`数据库文件不存在：${databasePath}（可用参数或 DATABASE_URL 指定）`)
@@ -119,11 +134,12 @@ try {
   const finalArtifact = sealIfConfigured(gzPath)
   const finalPath = finalArtifact.file
 
-  // 轮转：按名称排序（含时间戳）淘汰最旧（.age 与明文一并纳入清理）
+  // 轮转：按名称排序（含时间戳）淘汰最旧（.dslenc 与明文一并纳入清理）
   const backups = readdirSync(backupDir)
     .filter(
       (name) =>
-        name.startsWith('db-') && (name.endsWith('.sqlite.gz') || name.endsWith('.sqlite.gz.age')),
+        name.startsWith('db-') &&
+        (name.endsWith('.sqlite.gz') || name.endsWith('.sqlite.gz.dslenc')),
     )
     .sort()
   for (const stale of backups.slice(0, Math.max(0, backups.length - keep))) {

@@ -31,6 +31,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES,
 CREATE USER IF NOT EXISTS 'dsl_backup'@'localhost' IDENTIFIED BY '<REPLACE_ME>';
 GRANT SELECT, LOCK TABLES, SHOW VIEW, TRIGGER, EVENT ON dsl_blog.* TO 'dsl_backup'@'localhost';
 GRANT SELECT, LOCK TABLES, SHOW VIEW, TRIGGER, EVENT ON dsl_main.* TO 'dsl_backup'@'localhost';
+GRANT SELECT, LOCK TABLES, SHOW VIEW, TRIGGER, EVENT ON dsl_intelligence.* TO 'dsl_backup'@'localhost';
+
+-- 6) Intelligence（Phase 6.7 审计补遗：仓 digitalscopelab-intelligence 的
+--    dsl_intelligence 库此前完全缺失于本模板——web 只读 / server 读写分离）
+--    web（Next.js 服务端只读直连）
+CREATE USER IF NOT EXISTS 'dsl_int_web'@'localhost' IDENTIFIED BY '<REPLACE_ME>';
+GRANT SELECT ON dsl_intelligence.* TO 'dsl_int_web'@'localhost';
+--    server（采集/富化/简报写侧）
+CREATE USER IF NOT EXISTS 'dsl_int_server'@'localhost' IDENTIFIED BY '<REPLACE_ME>';
+GRANT SELECT, INSERT, UPDATE, DELETE ON dsl_intelligence.* TO 'dsl_int_server'@'localhost';
+--    部署窗口迁移（同 dsl_migrate 模式）
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES,
+  CREATE TEMPORARY TABLES, LOCK TABLES ON dsl_intelligence.* TO 'dsl_migrate'@'localhost';
 
 FLUSH PRIVILEGES;
 
@@ -38,4 +51,6 @@ FLUSH PRIVILEGES;
 --   blog 仓库：        DATABASE_URL="mysql://dsl_blog_ro:<REPLACE_ME>@127.0.0.1:3306/dsl_blog"
 --   api-server：      BLOG_DATABASE_URL="mysql://dsl_blog_rw:<REPLACE_ME>@127.0.0.1:3306/dsl_blog"
 --                     MAIN_DATABASE_URL="mysql://dsl_main_rw:<REPLACE_ME>@127.0.0.1:3306/dsl_main"
+--   intelligence web：DATABASE_URL="mysql://dsl_int_web:<REPLACE_ME>@127.0.0.1:3306/dsl_intelligence"
+--   intelligence srv：DATABASE_URL="mysql://dsl_int_server:<REPLACE_ME>@127.0.0.1:3306/dsl_intelligence"
 --   备份脚本 ~/.my.cnf：[client] user=dsl_backup password=<REPLACE_ME>
