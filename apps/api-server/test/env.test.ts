@@ -25,6 +25,49 @@ describe('parseAndValidateEnv', () => {
     expect(env.enableStackLogs).toBe(false)
   })
 
+  it('F-12：Intelligence 代理配置需成对且 BASE_URL 须为 http(s)://（仅设一半拒绝启动）', () => {
+    expect(() =>
+      parseAndValidateEnv({ ...base, NODE_ENV: 'development', INTELLIGENCE_BASE_URL: 'http://127.0.0.1:3200' }),
+    ).toThrow(EnvValidationError)
+    expect(() =>
+      parseAndValidateEnv({ ...base, NODE_ENV: 'development', INTELLIGENCE_SERVICE_TOKEN: 'tok' }),
+    ).toThrow(EnvValidationError)
+    expect(() =>
+      parseAndValidateEnv({
+        ...base,
+        NODE_ENV: 'development',
+        INTELLIGENCE_BASE_URL: 'ftp://127.0.0.1:3200',
+        INTELLIGENCE_SERVICE_TOKEN: 'tok',
+      }),
+    ).toThrow(EnvValidationError)
+    // 成对 + 合法 URL → 通过（完全未配置同样通过：模块停用语义不变）
+    expect(() =>
+      parseAndValidateEnv({
+        ...base,
+        NODE_ENV: 'development',
+        INTELLIGENCE_BASE_URL: 'http://127.0.0.1:3200',
+        INTELLIGENCE_SERVICE_TOKEN: 'tok',
+      }),
+    ).not.toThrow()
+  })
+
+  it('F-12：MAIN_REBUILD 配置需成对（仅设一半拒绝启动，全未配置通过）', () => {
+    expect(() =>
+      parseAndValidateEnv({ ...base, NODE_ENV: 'development', MAIN_REBUILD_SECRET: 's' }),
+    ).toThrow(EnvValidationError)
+    expect(() =>
+      parseAndValidateEnv({ ...base, NODE_ENV: 'development', MAIN_REBUILD_COMMAND: 'echo hi' }),
+    ).toThrow(EnvValidationError)
+    expect(() =>
+      parseAndValidateEnv({
+        ...base,
+        NODE_ENV: 'development',
+        MAIN_REBUILD_SECRET: 's',
+        MAIN_REBUILD_COMMAND: 'echo hi',
+      }),
+    ).not.toThrow()
+  })
+
   it('staging / production 缺少 CORS_ORIGINS 时拒绝启动', () => {
     expect(() => parseAndValidateEnv({ ...base, NODE_ENV: 'production' })).toThrow(
       EnvValidationError,

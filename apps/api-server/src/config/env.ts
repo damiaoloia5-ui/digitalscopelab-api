@@ -150,6 +150,14 @@ const envSchema = z.object({
   CMS_READ_TOKEN_NEXT: z.string().optional(),
   MAIN_PUBLISH_WEBHOOK_SECRET_NEXT: z.string().optional(),
   BLOG_PUBLISH_WEBHOOK_SECRET_NEXT: z.string().optional(),
+  /** F-12（B0 小修）：Intelligence 运营面代理与 Main 重建接收端的收编——
+   *  仅做 schema 声明与启动期错配校验；路由保持逐请求动态读取（轮换与
+   *  fail-closed 503/501 语义不变，空串=未设置与路由口径一致）。*/
+  INTELLIGENCE_BASE_URL: z.string().optional(),
+  INTELLIGENCE_SERVICE_TOKEN: z.string().optional(),
+  MAIN_REBUILD_SECRET: z.string().optional(),
+  MAIN_REBUILD_SECRET_NEXT: z.string().optional(),
+  MAIN_REBUILD_COMMAND: z.string().optional(),
 })
 
 /**
@@ -226,6 +234,34 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     value.MAIN_PUBLISH_WEBHOOK_SECRET === undefined
   ) {
     issues.push('MAIN_PUBLISH_WEBHOOK_SECRET: 配置发布 Webhook 时必须提供签名密钥')
+  }
+
+  // F-12（B0 小修）：成对配置与格式校验——仅在「设置了其中一半」或「格式非法」时
+  // 触发启动 issue；完全未配置 = 模块停用（路由 503/501 fail-closed），零行为变。
+  const intelligenceBaseUrl = (value.INTELLIGENCE_BASE_URL ?? '').trim()
+  const intelligenceServiceToken = (value.INTELLIGENCE_SERVICE_TOKEN ?? '').trim()
+  const intelligenceConfigured =
+    intelligenceBaseUrl.length > 0 || intelligenceServiceToken.length > 0
+  if (
+    intelligenceConfigured &&
+    (intelligenceBaseUrl.length === 0 || intelligenceServiceToken.length === 0)
+  ) {
+    issues.push(
+      'INTELLIGENCE_BASE_URL / INTELLIGENCE_SERVICE_TOKEN: 需成对配置（仅设其一 = 代理必然 503）',
+    )
+  }
+  if (intelligenceBaseUrl.length > 0 && !/^https?:\/\//.test(intelligenceBaseUrl)) {
+    issues.push('INTELLIGENCE_BASE_URL: 必须为 http(s):// 起始的上游地址')
+  }
+  const mainRebuildSecret = (value.MAIN_REBUILD_SECRET ?? '').trim()
+  const mainRebuildCommand = (value.MAIN_REBUILD_COMMAND ?? '').trim()
+  if (
+    (mainRebuildSecret.length > 0 || mainRebuildCommand.length > 0) &&
+    (mainRebuildSecret.length === 0 || mainRebuildCommand.length === 0)
+  ) {
+    issues.push(
+      'MAIN_REBUILD_SECRET / MAIN_REBUILD_COMMAND: 需成对配置（仅设其一 = 接收端必然 501）',
+    )
   }
 
   issues.push(...validateProviderConfiguration(raw))
