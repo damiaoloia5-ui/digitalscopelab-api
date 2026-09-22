@@ -23,6 +23,7 @@ export interface EnvConfig {
   /** staging / production 视为生产语义（JSON 日志、隐藏调试信息等） */
   isProductionLike: boolean
   port: number
+  host: string
   databaseUrl: string
   corsOrigins: string[]
   logLevel: LogLevel
@@ -46,6 +47,8 @@ export interface EnvConfig {
   mainDatabaseUrl: string | null
   /** Main 发布 Webhook（Publish → SSG 重建触发器）；未配置时发布跳过触发 */
   mainPublishWebhookUrl: string | null
+  /** Main CMS URL 校验允许的域后缀（小写、去重、非空） */
+  mainUrlAllowedSuffixes: string[]
   /** Webhook HMAC 签名密钥（配置 URL 时必须） */
   mainPublishWebhookSecret: string | null
   /** 构建期快照读取令牌（/api/v1/cms/main/published 的 X-CMS-Token） */
@@ -109,6 +112,7 @@ const DEV_AUTH_PEPPER = 'development-only-pepper-change-me'
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  HOST: z.string().trim().min(1).default('127.0.0.1'),
   DATABASE_URL: z.string().min(1),
   CORS_ORIGINS: z.string().default(''),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).optional(),
@@ -129,6 +133,9 @@ const envSchema = z.object({
   BLOG_DATABASE_URL: z.string().optional(),
   MAIN_DATABASE_URL: z.string().optional(),
   MAIN_PUBLISH_WEBHOOK_URL: z.string().optional(),
+  /** Phase 6.8 staging 清理（D-2）：Main CMS 服务/链接 URL 允许的生态域后缀（逗号分隔；
+   * 默认 = 生产原语义 digitalscopelab.com；staging 追加 test.digitalscopelab.com）*/
+  MAIN_URL_ALLOWED_SUFFIXES: z.string().default('digitalscopelab.com'),
   MAIN_PUBLISH_WEBHOOK_SECRET: z.string().optional(),
   CMS_READ_TOKEN: z.string().default('dev-cms-read-token'),
   BLOG_PUBLISH_WEBHOOK_URL: z.string().optional(),
@@ -144,6 +151,34 @@ const envSchema = z.object({
   MAIN_PUBLISH_WEBHOOK_SECRET_NEXT: z.string().optional(),
   BLOG_PUBLISH_WEBHOOK_SECRET_NEXT: z.string().optional(),
 })
+
+/**
+ * Phase 6.8（D-2）：解析 MAIN_URL_ALLOWED_SUFFIXES —— 逗号分隔、trim、小写、去重；
+ * 每项必须是合法域后缀（a-z0-9- 标签 + 至少一个点），非法即启动 issue。
+ */
+function parseMainUrlSuffixes(raw: string, issues: string[] = []): string[] {
+  const SUFFIX_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/
+  const suffixes = [
+    ...new Set(
+      raw
+        .split(',')
+        .map((item) => item.trim().toLowerCase())
+        .filter((item) => item.length > 0),
+    ),
+  ]
+  const invalid = suffixes.filter((item) => !SUFFIX_RE.test(item))
+  if (invalid.length > 0) {
+    issues.push(
+      `MAIN_URL_ALLOWED_SUFFIXES: 后缀格式非法（需为 <label>.<domain> 形式）：${invalid.join(', ')}`,
+    )
+    return ['digitalscopelab.com']
+  }
+  if (suffixes.length === 0) {
+    issues.push('MAIN_URL_ALLOWED_SUFFIXES: 至少配置一个生态域后缀')
+    return ['digitalscopelab.com']
+  }
+  return suffixes
+}
 
 export function parseAndValidateEnv(raw: Record<string, string | undefined>): EnvConfig {
   const parsed = envSchema.safeParse(raw)
@@ -174,6 +209,18 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
   if (isProductionLike && value.CMS_READ_TOKEN === 'dev-cms-read-token') {
     issues.push('CMS_READ_TOKEN: staging / production 环境必须配置真实随机令牌')
   }
+  // Phase 6.7 审计修复（F11）：生产簇环境必须配置密钥环目录——
+  // 备份 Envelope 加密与 Diagram 文档静态加密都依赖它；缺省即拒绝启动（fail-closed），
+  // 否则部署侧可能以明文备份/明文文档静默运行。
+  if (
+    isProductionLike &&
+    (value.DSL_KEYS_DIR === undefined || value.DSL_KEYS_DIR.trim().length === 0)
+  ) {
+    issues.push(
+      'DSL_KEYS_DIR: staging / production 环境必须配置密钥环目录（/etc/digitalscopelab/keys）——' +
+        '备份 Envelope 加密与图表静态加密依赖；缺省拒绝启动（fail-closed）',
+    )
+  }
   if (
     value.MAIN_PUBLISH_WEBHOOK_URL !== undefined &&
     value.MAIN_PUBLISH_WEBHOOK_SECRET === undefined
@@ -189,6 +236,7 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     nodeEnv: value.NODE_ENV,
     isProductionLike,
     port: value.PORT,
+    host: value.HOST,
     databaseUrl: value.DATABASE_URL,
     corsOrigins,
     logLevel: value.LOG_LEVEL ?? DEFAULT_LOG_LEVEL[value.NODE_ENV],
@@ -204,6 +252,7 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     blogDatabaseUrl: value.BLOG_DATABASE_URL ?? null,
     mainDatabaseUrl: value.MAIN_DATABASE_URL ?? null,
     mainPublishWebhookUrl: value.MAIN_PUBLISH_WEBHOOK_URL?.trim() || null,
+    mainUrlAllowedSuffixes: parseMainUrlSuffixes(value.MAIN_URL_ALLOWED_SUFFIXES, issues),
     mainPublishWebhookSecret: value.MAIN_PUBLISH_WEBHOOK_SECRET?.trim() || null,
     cmsReadToken: value.CMS_READ_TOKEN,
     blogPublishWebhookUrl: value.BLOG_PUBLISH_WEBHOOK_URL?.trim() || null,

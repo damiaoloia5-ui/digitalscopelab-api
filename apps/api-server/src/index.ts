@@ -19,11 +19,12 @@ async function main(): Promise<void> {
   logger.info('sqlite_pragmas', { ...pragmas })
 
   const app = createApp()
-  const server = app.listen(env.port, () => {
+  const server = app.listen(env.port, env.host, () => {
     logger.info('server_started', {
       service: 'api-server',
       version: APP_VERSION,
       environment: env.nodeEnv,
+      host: env.host,
       port: env.port,
       pid: process.pid,
     })

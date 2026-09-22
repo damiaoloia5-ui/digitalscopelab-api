@@ -40,8 +40,36 @@ const VISIBILITIES = ['PUBLIC', 'HIDDEN', 'INTERNAL'] as const
 const SERVICE_STATUS = ['online', 'beta', 'development', 'maintenance', 'offline'] as const
 const UPDATE_TYPES = ['release', 'milestone', 'post', 'announcement'] as const
 
-/** main 仓 config.spec.ts 的产品级硬约束：URL 必须是生态子域，禁止假地址 */
-const MAIN_URL_PATTERN = /^https:\/\/[a-z0-9-]+\.digitalscopelab\.com\/?$/
+/**
+ * 产品级硬约束（main 仓 config.spec.ts 同源）：URL 必须是配置允许的生态域后缀下的子域，禁止假地址。
+ * Phase 6.8 staging 清理（D-2）：后缀由 MAIN_URL_ALLOWED_SUFFIXES 提供
+ * （默认 digitalscopelab.com = 生产原语义；staging 显式追加 test.digitalscopelab.com）。
+ * 非 wildcard 信任——仅信任配置内后缀，且要求 https + 至少一层子域 + 路径仅限根。
+ */
+export function isEcosystemProductUrl(
+  url: string,
+  suffixes: readonly string[] = getEnv().mainUrlAllowedSuffixes,
+): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:') return false
+  if (parsed.pathname !== '/' && parsed.pathname !== '') return false
+  const host = parsed.hostname.toLowerCase()
+  // 保持原单标签语义：host 必须恰为 <单标签>.<配置后缀>（原正则 [a-z0-9-]+\.digitalscopelab\.com 同义）——
+  // 多级子域需把上一级后缀写进配置（如 test.digitalscopelab.com），防止默认后缀误纳未声明的中间层
+  return suffixes.some((suffix) => {
+    if (!host.endsWith(`.${suffix}`)) return false
+    const label = host.slice(0, host.length - suffix.length - 1)
+    return /^[a-z0-9-]+$/.test(label)
+  })
+}
+
+const URL_RULE_MESSAGE =
+  'url 必须是 https://<sub>.<生态配置允许域> 形式的生态子域（MAIN_URL_ALLOWED_SUFFIXES）'
 
 function parseLocalized(value: string, field: string): LocalizedText {
   let json: unknown
@@ -71,7 +99,7 @@ export const serviceInputSchema = z.object({
   url: z
     .string()
     .trim()
-    .regex(MAIN_URL_PATTERN, 'url 必须是 https://<sub>.digitalscopelab.com 形式的生态子域')
+    .refine((value) => isEcosystemProductUrl(value), URL_RULE_MESSAGE)
     .nullish(),
   category: z.enum(SERVICE_CATEGORIES),
   status: z.enum(SERVICE_STATUS),
@@ -81,9 +109,17 @@ export const serviceInputSchema = z.object({
   icon: z.string().trim().max(40).nullish(),
   links: z
     .object({
-      docs: z.string().trim().regex(MAIN_URL_PATTERN).optional(),
+      docs: z
+        .string()
+        .trim()
+        .refine((v) => isEcosystemProductUrl(v), URL_RULE_MESSAGE)
+        .optional(),
       repo: z.string().trim().url().max(200).optional(),
-      changelog: z.string().trim().regex(MAIN_URL_PATTERN).optional(),
+      changelog: z
+        .string()
+        .trim()
+        .refine((v) => isEcosystemProductUrl(v), URL_RULE_MESSAGE)
+        .optional(),
     })
     .nullish(),
   since: z
@@ -136,7 +172,11 @@ export const updateInputSchema = z.object({
   summary: localizedTextSchema,
   serviceId: z.string().trim().nullish(),
   version: z.string().trim().max(40).nullish(),
-  url: z.string().trim().regex(MAIN_URL_PATTERN, 'url 必须是生态子域').nullish(),
+  url: z
+    .string()
+    .trim()
+    .refine((v) => isEcosystemProductUrl(v), URL_RULE_MESSAGE)
+    .nullish(),
 })
 
 export type ServiceInput = z.infer<typeof serviceInputSchema>
@@ -459,7 +499,7 @@ async function validateForPublish(): Promise<MainContentBundle> {
     if (!SERVICE_STATUS.includes(service.status as (typeof SERVICE_STATUS)[number])) {
       issues.push(`服务 ${service.id} status 非法：${service.status}`)
     }
-    if (service.url !== null && !MAIN_URL_PATTERN.test(service.url)) {
+    if (service.url !== null && !isEcosystemProductUrl(service.url)) {
       issues.push(`服务 ${service.id} url 非生态子域：${service.url}`)
     }
   }
