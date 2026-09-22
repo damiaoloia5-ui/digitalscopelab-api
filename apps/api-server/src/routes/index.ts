@@ -11,6 +11,8 @@ import { blogAuthoringRouter } from '../modules/blog/blog-authoring.routes'
 import { blogAdminRouter } from '../modules/blog/blog.routes'
 import { mediaPublicRouter } from '../modules/blog/media.routes'
 import { mainAdminRouter, mainCmsPublicRouter } from '../modules/main-cms/main.routes'
+import { mainRebuildRouter } from '../modules/main-cms/main-rebuild.routes'
+import { createIntelligenceAdminRouter } from '../modules/intelligence/intelligence.routes'
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
@@ -205,6 +207,18 @@ apiV1Router.get('/', (_req, res) => {
         summary: 'Main CMS：发布（全量校验→快照→HMAC Webhook→记录）',
       },
       {
+        path: '/api/v1/hooks/main/rebuild',
+        method: 'POST',
+        auth: 'HMAC（X-DSL-Timestamp/X-DSL-Signature；MAIN_REBUILD_SECRET 双值 + 防重放）',
+        summary: 'Main 重建触发接收端（P1-2）',
+      },
+      {
+        method: 'GET|POST|PATCH',
+        path: '/api/v1/admin/intelligence/*',
+        auth: 'requireAdmin（会话）+ 服务端 X-Service-Token 代理（浏览器不持有 token）',
+        summary: 'Intelligence 运营面代理：overview/articles/jobs/briefs/insights（P1-1）',
+      },
+      {
         method: 'GET',
         path: '/api/v1/cms/main/published',
         summary: '构建期快照读取（X-CMS-Token，main 仓 provider 消费）',
@@ -225,5 +239,9 @@ apiV1Router.use('/admin/blog', blogAdminRouter)
 apiV1Router.use('/admin/blog', blogAuthoringRouter)
 apiV1Router.use('/admin/main', mainAdminRouter)
 apiV1Router.use('/cms/main', mainCmsPublicRouter)
+// Phase 6.8 P1-2：Main 重建触发接收端（HMAC 保护，与发送端同仓部署时的闭环）
+apiV1Router.use('/hooks/main', mainRebuildRouter)
+// Phase 6.8 P1-1：Admin Intelligence 运营面（requireAdmin 认证代理 → intelligence server）
+apiV1Router.use('/admin/intelligence', createIntelligenceAdminRouter())
 apiV1Router.use('/media', mediaPublicRouter)
 apiV1Router.use('/analytics', analyticsRouter)
