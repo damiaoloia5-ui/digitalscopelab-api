@@ -17,7 +17,8 @@ const TYPE_DEFAULTS: Record<GraphDiagramType, { name: string; direction: 'LR' | 
   UML_ACTIVITY: { name: '未命名活动图', direction: 'TB' },
   DFD: { name: '未命名数据流图', direction: 'LR' },
   ARCHITECTURE: { name: '未命名架构图', direction: 'LR' },
-  FUNCTIONAL_MODULE: { name: '未命名功能结构图', direction: 'LR' },
+  // D13/T14：功能结构默认 TB（层级分解树）；旧文档已保存的 LR 不被重写
+  FUNCTIONAL_MODULE: { name: '未命名功能结构图', direction: 'TB' },
 }
 
 export interface CreateGraphDocumentOptions {

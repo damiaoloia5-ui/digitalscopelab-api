@@ -221,3 +221,151 @@ describe('自引用与复合属性边界', () => {
     expect(graph.relationships[0]?.target.entityId).toBe('entity-employee')
   })
 })
+
+/** T07 / D08 / A13：识别关系推断、第三 FK 不折叠、折叠模式透出 */
+
+describe('识别关系推断（T07）', () => {
+  const baseDoc = doc(`
+    CREATE TABLE owner (id BIGINT PRIMARY KEY, name VARCHAR(40));
+    CREATE TABLE dependent (
+      owner_id BIGINT NOT NULL,
+      seq SMALLINT NOT NULL,
+      note VARCHAR(100),
+      PRIMARY KEY (owner_id, seq),
+      FOREIGN KEY (owner_id) REFERENCES owner (id)
+    );
+  `)
+
+  it('弱实体 + PK 含 FK → identifying=true 且弱端 total', () => {
+    const document = JSON.parse(JSON.stringify(baseDoc)) as typeof baseDoc
+    // 显式标记 dependent 为弱实体（用户语义编辑）
+    const dependent = erSemanticOf(document).entities.find((e) => e.name === 'dependent')!
+    dependent.weak = true
+    const graph = projectChen(document)
+    expect(graph.relationships).toHaveLength(1)
+    const rel = graph.relationships[0]!
+    expect(rel.identifying).toBe(true)
+    expect(rel.identifyingInferred).toBe(true)
+    expect(rel.source.entityId).toBe('entity-dependent')
+    expect(rel.source.participation).toBe('total')
+  })
+
+  it('非弱实体的同结构关系 identifying=false', () => {
+    const graph = projectChen(baseDoc)
+    expect(graph.relationships[0]!.identifying).toBe(false)
+    expect(graph.relationships[0]!.source.participation).toBe('total') // NOT NULL FK 本就 total
+  })
+
+  it('弱实体但 PK 不含 FK（独立主键）不推断识别关系', () => {
+    const document = doc(`
+      CREATE TABLE owner (id BIGINT PRIMARY KEY, name VARCHAR(40));
+      CREATE TABLE weak_independent (
+        id BIGINT PRIMARY KEY,
+        owner_id BIGINT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES owner (id)
+      );
+    `)
+    const weak = erSemanticOf(document).entities.find((e) => e.name === 'weak_independent')!
+    weak.weak = true
+    const graph = projectChen(document)
+    expect(graph.relationships[0]!.identifying).toBe(false)
+  })
+
+  it('弱实体标记撤销后 identifying 恢复 false（显式语义驱动）', () => {
+    const document = JSON.parse(JSON.stringify(baseDoc)) as typeof baseDoc
+    const dependent = erSemanticOf(document).entities.find((e) => e.name === 'dependent')!
+    dependent.weak = true
+    expect(projectChen(document).relationships[0]!.identifying).toBe(true)
+    dependent.weak = false
+    expect(projectChen(document).relationships[0]!.identifying).toBe(false)
+  })
+})
+
+describe('第三 FK 不折叠（T07 / A13）', () => {
+  const ternaryDoc = doc(`
+    CREATE TABLE student (id BIGINT PRIMARY KEY, name VARCHAR(40));
+    CREATE TABLE course (id BIGINT PRIMARY KEY, title VARCHAR(80));
+    CREATE TABLE teacher (id BIGINT PRIMARY KEY, name VARCHAR(40));
+    CREATE TABLE enrollment (
+      student_id BIGINT NOT NULL,
+      course_id BIGINT NOT NULL,
+      teacher_id BIGINT NOT NULL,
+      PRIMARY KEY (student_id, course_id, teacher_id),
+      FOREIGN KEY (student_id) REFERENCES student (id),
+      FOREIGN KEY (course_id) REFERENCES course (id),
+      FOREIGN KEY (teacher_id) REFERENCES teacher (id)
+    );
+  `)
+
+  it('AUTO：三元关联表保留为普通实体（三条二元关系，不丢 FK）', () => {
+    const graph = projectChen(ternaryDoc)
+    const names = graph.entities.map((entity) => entity.name)
+    expect(names).toContain('enrollment')
+    expect(graph.relationships).toHaveLength(3)
+    for (const relation of graph.relationships) {
+      expect(relation.foldedFromEntityId).toBeUndefined()
+    }
+  })
+
+  it('forced（CONVERT_RELATION）：三元同样不折叠（不偷折二元）', () => {
+    const document = JSON.parse(JSON.stringify(ternaryDoc)) as typeof ternaryDoc
+    const enrollment = erSemanticOf(document).entities.find((e) => e.name === 'enrollment')!
+    erSemanticOf(document).junctionOverrides = { [enrollment.id]: 'convert-relation' }
+    const graph = projectChen(document)
+    expect(graph.entities.map((e) => e.name)).toContain('enrollment')
+    expect(graph.relationships).toHaveLength(3)
+  })
+
+  it('二元关联表 CONVERT 仍正常折叠为 M:N', () => {
+    const document = doc(`
+      CREATE TABLE student (id BIGINT PRIMARY KEY, name VARCHAR(40));
+      CREATE TABLE course (id BIGINT PRIMARY KEY, title VARCHAR(80));
+      CREATE TABLE enrollment (
+        student_id BIGINT NOT NULL,
+        course_id BIGINT NOT NULL,
+        score DECIMAL(4,1),
+        PRIMARY KEY (student_id, course_id),
+        FOREIGN KEY (student_id) REFERENCES student (id),
+        FOREIGN KEY (course_id) REFERENCES course (id)
+      );
+    `)
+    const enrollment = erSemanticOf(document).entities.find((e) => e.name === 'enrollment')!
+    erSemanticOf(document).junctionOverrides = { [enrollment.id]: 'convert-relation' }
+    const graph = projectChen(document)
+    expect(graph.entities.map((e) => e.name)).not.toContain('enrollment')
+    expect(graph.relationships).toHaveLength(1)
+    expect(graph.relationships[0]!.foldedFromEntityId).toBe(enrollment.id)
+    const relAttrs = graph.attributes.filter(
+      (attribute) => attribute.ownerElementId === graph.relationships[0]!.id,
+    )
+    expect(relAttrs.map((attribute) => attribute.name)).toEqual(['score'])
+  })
+})
+
+describe('junctionDecisions 模式透出（T07）', () => {
+  it('CONVERT 折叠报 forced，AUTO 折叠报 auto', () => {
+    const document = doc(`
+      CREATE TABLE a (id BIGINT PRIMARY KEY);
+      CREATE TABLE b (id BIGINT PRIMARY KEY);
+      CREATE TABLE ab (
+        a_id BIGINT NOT NULL,
+        b_id BIGINT NOT NULL,
+        PRIMARY KEY (a_id, b_id),
+        FOREIGN KEY (a_id) REFERENCES a (id),
+        FOREIGN KEY (b_id) REFERENCES b (id)
+      );
+    `)
+    const auto = junctionDecisions(document)
+    const abAuto = auto.find((decision) => decision.entityName === 'ab')!
+    expect(abAuto.folded).toBe(true)
+    expect(abAuto.mode).toBe('auto')
+
+    const forcedDoc = JSON.parse(JSON.stringify(document)) as typeof document
+    const ab = erSemanticOf(forcedDoc).entities.find((e) => e.name === 'ab')!
+    erSemanticOf(forcedDoc).junctionOverrides = { [ab.id]: 'convert-relation' }
+    const forced = junctionDecisions(forcedDoc)
+    const abForced = forced.find((decision) => decision.entityName === 'ab')!
+    expect(abForced.folded).toBe(true)
+    expect(abForced.mode).toBe('forced')
+  })
+})

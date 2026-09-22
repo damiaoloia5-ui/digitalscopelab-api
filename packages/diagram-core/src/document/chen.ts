@@ -41,6 +41,8 @@ export interface ChenRelationship {
   id: string
   name: string
   identifying: boolean
+  /** identifying 是否由语义推断（弱实体 + PK 含 FK）而非显式设置 */
+  identifyingInferred: boolean
   /** 端点（entityId + participation + cardinality label） */
   source: { entityId: string; participation: 'total' | 'partial'; label: string }
   target: { entityId: string; participation: 'total' | 'partial'; label: string }
@@ -79,6 +81,23 @@ function cardinalityLabelFor(relation: ErRelationSemantics, side: 'source' | 'ta
   // 1:N：source 是“多”端（FK 侧）
   if (side === 'source') return partial === 'total' ? 'N' : '0..N'
   return partial === 'total' ? '1' : '0..1'
+}
+
+/**
+ * 识别关系推断（T07 / D08）：
+ * source（FK / 多端）是弱实体，且其主键包含该关系的全部 FK 字段
+ * （弱实体部分键 + 属主主键 = 完整主键 → 存在依赖）。
+ * 推断来源全部是显式语义（entity.weak / primaryKey），可区分、可撤销。
+ */
+function identifyingInference(
+  relation: ErRelationSemantics,
+  entities: ErEntitySemantics[],
+): boolean {
+  const source = entities.find((entity) => entity.id === relation.sourceEntityId)
+  if (source === undefined || !source.weak) return false
+  if (relation.sourceFieldIds.length === 0) return false
+  const pkIds = new Set(source.fields.filter((field) => field.primaryKey).map((field) => field.id))
+  return relation.sourceFieldIds.every((id) => pkIds.has(id))
 }
 
 export function projectChen(document: DiagramDocumentV2): ChenGraph {
@@ -136,20 +155,22 @@ export function projectChen(document: DiagramDocumentV2): ChenGraph {
     }
   }
 
-  // 2) 关系
+  // 2) 关系（识别关系推断：弱实体 + PK 含 FK → identifying，弱端全参与）
   for (const relation of semantic.relations) {
     const sourceFolded = foldedEntities.has(relation.sourceEntityId)
     if (sourceFolded) continue // 折叠实体的 FK 关系并入 M:N，单独处理
     const sourceId = chenById.get(relation.sourceEntityId)
     const targetId = chenById.get(relation.targetEntityId)
     if (sourceId === undefined || targetId === undefined) continue
+    const identifying = identifyingInference(relation, semantic.entities)
     relationships.push({
       id: relation.id,
       name: relation.name ?? defaultRelationName(document, relation),
-      identifying: false,
+      identifying,
+      identifyingInferred: identifying,
       source: {
         entityId: sourceId,
-        participation: relation.sourceParticipation,
+        participation: identifying ? 'total' : relation.sourceParticipation,
         label: cardinalityLabelFor(relation, 'source'),
       },
       target: {
@@ -162,54 +183,62 @@ export function projectChen(document: DiagramDocumentV2): ChenGraph {
   }
 
   // 3) 折叠的关联表 → M:N 关系（payload → 关系属性）
-  for (const [entityId, mode] of foldedEntities) {
+  for (const entityId of foldedEntities.keys()) {
     const entity = semantic.entities.find((item) => item.id === entityId)
     if (entity === undefined) continue
     const relations = relationsByEntity.get(entityId) ?? []
     const fkIds = fkFieldsByEntity.get(entityId) ?? new Set<string>()
-    const endpoints = relations
-      .map((relation) =>
-        relation.sourceEntityId === entityId ? chenById.get(relation.targetEntityId) : undefined,
-      )
-      .filter((id): id is string => id !== undefined)
-
-    if (endpoints.length < 2) {
-      // 无法折叠成二元关系（如自引用关联表）：保留为普通实体（auto 保守回退）
-      if (mode === 'auto') {
-        foldedEntities.delete(entityId)
-        chenById.set(entityId, entityId)
-        entities.push({
-          id: entityId,
-          name: entity.name,
-          weak: entity.weak,
-          position: view.positions[entityId],
-        })
-        for (const field of entity.fields) {
-          attributes.push(fieldToChenAttribute(field, entityId, view.positions[field.id]))
-        }
-        for (const relation of relations) {
-          const otherId =
+    const endpoints = [
+      ...new Set(
+        relations
+          .map((relation) =>
             relation.sourceEntityId === entityId
               ? chenById.get(relation.targetEntityId)
-              : chenById.get(relation.sourceEntityId)
-          if (otherId === undefined) continue
-          relationships.push({
-            id: relation.id,
-            name: relation.name ?? defaultRelationName(document, relation),
-            identifying: false,
-            source: {
-              entityId: entityId,
-              participation: relation.sourceParticipation,
-              label: cardinalityLabelFor(relation, 'source'),
-            },
-            target: {
-              entityId: otherId,
-              participation: relation.targetParticipation,
-              label: cardinalityLabelFor(relation, 'target'),
-            },
-            position: view.positions[relation.id],
-          })
-        }
+              : undefined,
+          )
+          .filter((id): id is string => id !== undefined),
+      ),
+    ]
+    // T07 / A13 保守规则：折叠仅当恰好两个不同端点。
+    // 端点 <2（自引用/悬空）或 >2（第三 FK，即三元关系）都不折叠——
+    // 不把三元关系偷偷折成二元；forced（用户显式 CONVERT）同样回退，
+    // UI 以 junctionDecisions 提示该实体被保留。
+    if (endpoints.length !== 2) {
+      foldedEntities.delete(entityId)
+      chenById.set(entityId, entityId)
+      entities.push({
+        id: entityId,
+        name: entity.name,
+        weak: entity.weak,
+        position: view.positions[entityId],
+      })
+      for (const field of entity.fields) {
+        attributes.push(fieldToChenAttribute(field, entityId, view.positions[field.id]))
+      }
+      for (const relation of relations) {
+        const otherId =
+          relation.sourceEntityId === entityId
+            ? chenById.get(relation.targetEntityId)
+            : chenById.get(relation.sourceEntityId)
+        if (otherId === undefined) continue
+        const identifying = identifyingInference(relation, semantic.entities)
+        relationships.push({
+          id: relation.id,
+          name: relation.name ?? defaultRelationName(document, relation),
+          identifying,
+          identifyingInferred: identifying,
+          source: {
+            entityId: entityId,
+            participation: identifying ? 'total' : relation.sourceParticipation,
+            label: cardinalityLabelFor(relation, 'source'),
+          },
+          target: {
+            entityId: otherId,
+            participation: relation.targetParticipation,
+            label: cardinalityLabelFor(relation, 'target'),
+          },
+          position: view.positions[relation.id],
+        })
       }
       continue
     }
@@ -220,6 +249,7 @@ export function projectChen(document: DiagramDocumentV2): ChenGraph {
       id: relationshipId,
       name: entity.name.replace(/_?(table|relation|rel)$/i, '').toUpperCase(),
       identifying: false,
+      identifyingInferred: false,
       source: { entityId: first, participation: 'partial', label: 'N' },
       target: { entityId: second, participation: 'partial', label: 'N' },
       foldedFromEntityId: entityId,
@@ -276,7 +306,7 @@ export function foldedJunctionEntityIds(graph: ChenGraph): Set<string> {
   )
 }
 
-/** 关联表折叠判定结果（UI 提示用） */
+/** 关联表折叠判定结果（UI 提示用；T07：forced/auto 真实透出） */
 export function junctionDecisions(document: DiagramDocumentV2): Array<{
   entityId: string
   entityName: string
@@ -285,12 +315,16 @@ export function junctionDecisions(document: DiagramDocumentV2): Array<{
 }> {
   const graph = projectChen(document)
   const foldedIds = foldedJunctionEntityIds(graph)
-  return erSemanticOf(document).entities.map((entity) => ({
-    entityId: entity.id,
-    entityName: entity.name,
-    folded: foldedIds.has(entity.id),
-    mode: foldedIds.has(entity.id) ? 'auto' : 'kept',
-  }))
+  const semantic = erSemanticOf(document)
+  return semantic.entities.map((entity) => {
+    const folded = foldedIds.has(entity.id)
+    const mode: 'auto' | 'forced' | 'kept' = folded
+      ? semantic.junctionOverrides[entity.id] === 'convert-relation'
+        ? 'forced'
+        : 'auto'
+      : 'kept'
+    return { entityId: entity.id, entityName: entity.name, folded, mode }
+  })
 }
 
 export function chenPositionsFrom(graph: ChenGraph): NotationViewState['positions'] {

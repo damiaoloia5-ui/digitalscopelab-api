@@ -142,8 +142,18 @@ export function moveElementCommand(notation: NotationId, move: ElementMove): Dia
   return { label: '移动元素', apply: setTo(move.to), revert: setTo(move.from) }
 }
 
-export function applyLayoutCommand(notation: NotationId, moves: ElementMove[]): DiagramCommand {
-  const byId =
+/**
+ * 布局移动：from 为 undefined 表示该元素原先无坐标（revert 时删除该键，
+ * 避免「撤销布局」给原本没有位置的元素残留 {0,0}——审计 D02/D03 关联缺陷）。
+ */
+export interface LayoutMove {
+  elementId: string
+  from: { x: number; y: number } | undefined
+  to: { x: number; y: number }
+}
+
+export function applyLayoutCommand(notation: NotationId, moves: LayoutMove[]): DiagramCommand {
+  const apply =
     (targets: Record<string, { x: number; y: number }>) => (document: DiagramDocumentV2) => {
       const view = document.views[notation]
       return touch(
@@ -155,9 +165,17 @@ export function applyLayoutCommand(notation: NotationId, moves: ElementMove[]): 
         }),
       )
     }
+  const revert = (document: DiagramDocumentV2) => {
+    const view = document.views[notation]
+    const restored: Record<string, { x: number; y: number }> = { ...view.positions }
+    for (const move of moves) {
+      if (move.from === undefined) delete restored[move.elementId]
+      else restored[move.elementId] = move.from
+    }
+    return touch(setPositions(document, notation, restored))
+  }
   const toMap = Object.fromEntries(moves.map((move) => [move.elementId, move.to] as const))
-  const fromMap = Object.fromEntries(moves.map((move) => [move.elementId, move.from] as const))
-  return { label: '自动布局', apply: byId(toMap), revert: byId(fromMap) }
+  return { label: '自动布局', apply: apply(toMap), revert }
 }
 
 export function setViewportCommand(
