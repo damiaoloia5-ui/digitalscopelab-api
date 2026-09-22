@@ -1,5 +1,9 @@
 # 部署指南（单一真相：Artifact Deploy）
 
+> **ADR-026 拆分后（2026-09-07）**：本仓发布工件仅含 **api-server**（`digitalscopelab-api-release-v<ver>.tar.gz`）；
+> Landing / 编辑器 / Admin 前端静态产物分别在 digitalscopelab-diagram / -admin 仓打包部署。
+> 本仓同时是生态部署基础设施锚点（nginx / pm2 / backup / staging / production 样例，D6）。
+
 > 唯一推荐流程是 Release Artifact 部署。Git 只作为源码管理：生产机 **不执行 git pull**、
 > 不做高内存构建。本文与 `deploy/production/RUNBOOK.md`、`scripts/package-release.mjs` 的
 > bundle 布局保持一致，如出现分歧以本文 + 脚本实际输出为准。

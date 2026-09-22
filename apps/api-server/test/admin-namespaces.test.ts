@@ -4,21 +4,14 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
 import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
-import { loginAndGetCookie } from './helpers'
+import { loginAndGetCookie, resetPlatformDatabase } from './helpers'
 
 /** Phase 2 契约：产品命名空间别名 + 审计 product 维度（ADR-022） */
 
 const app = createApp()
 
 async function resetDatabase(): Promise<void> {
-  await prisma.adminActionLog.deleteMany()
-  await prisma.siteConfig.deleteMany()
-  await prisma.diagram.deleteMany()
-  await prisma.project.deleteMany()
-  await prisma.session.deleteMany()
-  await prisma.verificationCode.deleteMany()
-  await prisma.authIdentity.deleteMany()
-  await prisma.user.deleteMany()
+  await resetPlatformDatabase()
 }
 
 async function loginAdmin(phone: string): Promise<string> {

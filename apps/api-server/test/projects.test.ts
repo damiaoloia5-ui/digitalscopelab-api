@@ -8,9 +8,8 @@ import {
 } from '@digitalscopelab/diagram-core'
 
 import { createApp } from '../src/app'
-import { prisma } from '../src/lib/prisma'
 import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
-import { loginAndGetCookie } from './helpers'
+import { loginAndGetCookie, resetPlatformDatabase } from './helpers'
 
 /** 云端项目与图表：CRUD、所有权、软删、文档校验 */
 
@@ -26,12 +25,7 @@ const SAMPLE_SQL = `
 `
 
 async function resetDatabase(): Promise<void> {
-  await prisma.diagram.deleteMany()
-  await prisma.project.deleteMany()
-  await prisma.session.deleteMany()
-  await prisma.verificationCode.deleteMany()
-  await prisma.authIdentity.deleteMany()
-  await prisma.user.deleteMany()
+  await resetPlatformDatabase()
 }
 
 async function setupUser(phone: string): Promise<string> {

@@ -6,21 +6,14 @@ import { APP_VERSION } from '@digitalscopelab/config'
 import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
 import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
-import { loginAndGetCookie } from './helpers'
+import { loginAndGetCookie, resetPlatformDatabase } from './helpers'
 
 /** 管理后台：角色矩阵、用户封禁、审计、脱敏 */
 
 const app = createApp()
 
 async function resetDatabase(): Promise<void> {
-  await prisma.adminActionLog.deleteMany()
-  await prisma.siteConfig.deleteMany()
-  await prisma.diagram.deleteMany()
-  await prisma.project.deleteMany()
-  await prisma.session.deleteMany()
-  await prisma.verificationCode.deleteMany()
-  await prisma.authIdentity.deleteMany()
-  await prisma.user.deleteMany()
+  await resetPlatformDatabase()
 }
 
 async function loginAdmin(phone: string): Promise<string> {

@@ -16,11 +16,11 @@ Ecosystem v1 完成后，digitalscopelab-platform 单仓同时承载三类产品
 
 1. **三仓结构**（工作区 `apps/` 下，均为独立 Git 仓，无 remote）：
 
-   | 仓 | 内容 | 来源 |
-   | --- | --- | --- |
-   | digitalscopelab-diagram | apps/main-web（Landing）+ apps/diagram-web（编辑器）+ packages/{analytics, api-client†, config, diagram-core, types†, ui} | **platform 原仓原地演变**（目录更名 + git rm 移出拆分路径；完整 hash 链保留） |
-   | digitalscopelab-admin | apps/admin-web + packages/{api-client†, config, types†, ui†} | git filter-repo 自 platform 备份抽取（路径过滤历史，提交信息/作者/日期保留，hash 重写） |
-   | digitalscopelab-api | apps/api-server（含 prisma×3）+ packages/{config, diagram-core†, types, utils} + deploy/（nginx/pm2/backup/staging/production 基础设施锚点） | 同上 |
+   | 仓                      | 内容                                                                                                                                         | 来源                                                                                    |
+   | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+   | digitalscopelab-diagram | apps/main-web（Landing）+ apps/diagram-web（编辑器）+ packages/{analytics, api-client†, config, diagram-core, types†, ui}                    | **platform 原仓原地演变**（目录更名 + git rm 移出拆分路径；完整 hash 链保留）           |
+   | digitalscopelab-admin   | apps/admin-web + packages/{api-client†, config, types†, ui†}                                                                                 | git filter-repo 自 platform 备份抽取（路径过滤历史，提交信息/作者/日期保留，hash 重写） |
+   | digitalscopelab-api     | apps/api-server（含 prisma×3）+ packages/{config, diagram-core†, types, utils} + deploy/（nginx/pm2/backup/staging/production 基础设施锚点） | 同上                                                                                    |
 
    † = 受控镜像（见 ADR-027）。
 

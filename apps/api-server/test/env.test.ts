@@ -39,6 +39,7 @@ describe('parseAndValidateEnv', () => {
       CORS_ORIGINS: 'https://main.example.com, https://diagram.example.com',
       AUTH_PEPPER: realPepper,
       CMS_READ_TOKEN: 'a-real-cms-read-token-0123456789',
+      DSL_KEYS_DIR: '/etc/digitalscopelab/keys',
     })
 
     expect(env.isProductionLike).toBe(true)
@@ -54,10 +55,24 @@ describe('parseAndValidateEnv', () => {
       CORS_ORIGINS: 'https://staging.example.com',
       AUTH_PEPPER: realPepper,
       CMS_READ_TOKEN: 'a-real-cms-read-token-0123456789',
+      DSL_KEYS_DIR: '/etc/digitalscopelab/keys',
       STACK_IN_LOGS: 'true',
     })
 
     expect(env.enableStackLogs).toBe(true)
+  })
+
+  it('Phase 6.7：staging / production 缺少 DSL_KEYS_DIR 时拒绝启动（fail-closed）', () => {
+    const prodLike = {
+      ...base,
+      NODE_ENV: 'production',
+      CORS_ORIGINS: 'https://a.com',
+      AUTH_PEPPER: realPepper,
+      CMS_READ_TOKEN: 'a-real-cms-read-token-0123456789',
+    }
+    expect(() => parseAndValidateEnv(prodLike)).toThrow(/DSL_KEYS_DIR/)
+    expect(() => parseAndValidateEnv({ ...prodLike, DSL_KEYS_DIR: '   ' })).toThrow(/DSL_KEYS_DIR/)
+    expect(() => parseAndValidateEnv({ ...prodLike, NODE_ENV: 'staging' })).toThrow(/DSL_KEYS_DIR/)
   })
 
   it('production 使用默认胡椒值时拒绝启动', () => {
@@ -81,5 +96,11 @@ describe('parseAndValidateEnv', () => {
     expect(parseAndValidateEnv({ ...base, TRUST_PROXY: '1' }).trustProxy).toBe(true)
     expect(parseAndValidateEnv({ ...base, TRUST_PROXY: 'false' }).trustProxy).toBe(false)
     expect(parseAndValidateEnv({ ...base }).trustProxy).toBe(false)
+  })
+
+  it('uses loopback HOST by default and supports an explicit override', () => {
+    expect(parseAndValidateEnv({ ...base }).host).toBe('127.0.0.1')
+    expect(parseAndValidateEnv({ ...base, HOST: '0.0.0.0' }).host).toBe('0.0.0.0')
+    expect(() => parseAndValidateEnv({ ...base, HOST: '   ' })).toThrow(EnvValidationError)
   })
 })

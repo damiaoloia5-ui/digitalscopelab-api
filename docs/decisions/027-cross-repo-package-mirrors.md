@@ -14,15 +14,15 @@ ADR-026 拆分后，原 platform 的 7 个内部包中有 5 个被 2 个以上�
 
 ### 所有权表（演进权归属）
 
-| 包 | 所有者（Owner） | 镜像（Mirror） | 理由 |
-| --- | --- | --- | --- |
-| @digitalscopelab/types | **api** | admin、diagram | API 契约事实源在服务端 |
-| @digitalscopelab/api-client | **api** | admin、diagram | 封装 API 应答约定，与 types 同组 |
-| @digitalscopelab/diagram-core | **diagram** | api | 编辑器驱动模型演进；api 仅用于云端文档校验（serialize/deserialize） |
-| @digitalscopelab/ui | **diagram** | admin | 2/3 消费 app 在 diagram 侧 |
-| @digitalscopelab/config | api（参考副本） | admin、diagram | tsconfig 基线 + public-env 契约；`src/version.ts` 为各仓自盖版本戳，**允许分叉** |
-| @digitalscopelab/analytics | diagram | 无 | 单仓消费 |
-| @digitalscopelab/utils | api | 无 | 单仓消费 |
+| 包                            | 所有者（Owner） | 镜像（Mirror） | 理由                                                                             |
+| ----------------------------- | --------------- | -------------- | -------------------------------------------------------------------------------- |
+| @digitalscopelab/types        | **api**         | admin、diagram | API 契约事实源在服务端                                                           |
+| @digitalscopelab/api-client   | **api**         | admin、diagram | 封装 API 应答约定，与 types 同组                                                 |
+| @digitalscopelab/diagram-core | **diagram**     | api            | 编辑器驱动模型演进；api 仅用于云端文档校验（serialize/deserialize）              |
+| @digitalscopelab/ui           | **diagram**     | admin          | 2/3 消费 app 在 diagram 侧                                                       |
+| @digitalscopelab/config       | api（参考副本） | admin、diagram | tsconfig 基线 + public-env 契约；`src/version.ts` 为各仓自盖版本戳，**允许分叉** |
+| @digitalscopelab/analytics    | diagram         | 无             | 单仓消费                                                                         |
+| @digitalscopelab/utils        | api             | 无             | 单仓消费                                                                         |
 
 ### 镜像纪律（强制流程）
 

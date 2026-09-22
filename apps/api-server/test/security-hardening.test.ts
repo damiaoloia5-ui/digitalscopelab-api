@@ -278,7 +278,7 @@ describe('CMS token 双值 + Webhook 签名约定（Phase 6.1）', () => {
 })
 
 describe('备份 envelope（文件形态攻击面）', () => {
-  it('seal→open 往返；篡改 .age 文件（JSON 文本位翻转）→ 拒绝', () => {
+  it('seal→open 往返；篡改 .dslenc 文件（JSON 文本位翻转）→ 拒绝', () => {
     const keyring = new Keyring({ keysDir })
     const blob = Buffer.from('fake-sqlite-gz-' + 'x'.repeat(2048))
     const envelope = sealFor(keyring.activeRecipients(), blob, 'backup')

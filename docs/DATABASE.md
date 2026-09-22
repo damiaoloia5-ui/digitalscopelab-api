@@ -1,5 +1,9 @@
 # 数据库设计
 
+> **ADR-026 拆分后（2026-09-07）**：本仓持有三套 Prisma schema——Diagram SQLite
+> （`apps/api-server/prisma/`，本仓所有权）、dsl_blog（受控镜像，schema 归 blog 仓，ADR-023）、
+> dsl_main（本仓所有权）。本文 SQLite 部分对本仓即当前事实；MySQL 部分见 blog 仓与 ADR-023/024。
+
 > SQLite + Prisma（`apps/api-server/prisma/`）。所有模型保持 PostgreSQL / MySQL 迁移友好：
 > 枚举用 String + 应用层常量；JSON 用 TEXT + 边界 zod 校验；无级联删除；时间用 DateTime。
 > **任何结构变更必须走 `prisma migrate dev` 生成 migration，禁止手工改库。**

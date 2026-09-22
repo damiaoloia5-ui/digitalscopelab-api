@@ -1,5 +1,9 @@
 # 开发指南
 
+> **ADR-026 拆分后（2026-09-07）**：本文范围 = digitalscopelab-api（统一 API）。
+> 本地全栈联调需配合 digitalscopelab-admin（5175）/ digitalscopelab-diagram
+> （5173/5174）各仓各自 `pnpm dev`；文中涉及前端应用的段落为拆分前 platform 时期表述。
+
 ## 环境要求
 
 | 工具    | 版本                                  |

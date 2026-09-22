@@ -7,7 +7,8 @@ import { resetEnvCacheForTest } from '../src/config/env'
 import { prisma } from '../src/lib/prisma'
 import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
 import { getMainPrisma } from '../src/modules/main-cms/main.client'
-import { loginAndGetCookie } from './helpers'
+import { isEcosystemProductUrl } from '../src/modules/main-cms/main.service'
+import { loginAndGetCookie, resetPlatformDatabase } from './helpers'
 
 /**
  * Main CMS 写侧契约（Ecosystem v1 / Phase 4，ADR-022）：
@@ -43,11 +44,7 @@ async function startWebhookReceiver(): Promise<void> {
 }
 
 async function resetDatabase(): Promise<void> {
-  await prisma.adminActionLog.deleteMany()
-  await prisma.session.deleteMany()
-  await prisma.verificationCode.deleteMany()
-  await prisma.authIdentity.deleteMany()
-  await prisma.user.deleteMany()
+  await resetPlatformDatabase()
 
   await main.mainPublishRecord.deleteMany()
   await main.mainPublishedSnapshot.deleteMany()
@@ -110,6 +107,28 @@ describe('Main CMS 内容不变式', () => {
       .set('Cookie', cookie)
       .send({ ...validService('evil2', true), name: { zhCN: '只有中文', enUS: '' } })
     expect(badLocale.status).toBe(400)
+  })
+
+  it('Phase 6.8（D-2）：URL 域后缀 allowlist —— 默认拒 staging/伪造，配置后纳管', async () => {
+    const cookie = await loginAdmin('13822220310')
+
+    // 默认（生产语义）：staging 三级域被拒
+    const stagingDefault = await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send({ ...validService('svc-st', true), url: 'https://svc-st.test.digitalscopelab.com' })
+    expect(stagingDefault.status).toBe(400)
+
+    // 配置 staging 后缀 → 同一 URL 通过
+    process.env.MAIN_URL_ALLOWED_SUFFIXES = 'digitalscopelab.com,test.digitalscopelab.com'
+    resetEnvCacheForTest()
+    const stagingAllowed = await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send({ ...validService('svc-st', true), url: 'https://svc-st.test.digitalscopelab.com' })
+    expect(stagingAllowed.status).toBe(200)
+    delete process.env.MAIN_URL_ALLOWED_SUFFIXES
+    resetEnvCacheForTest()
   })
 
   it('发布校验：featured 必须 1-3、更新日志外键存在', async () => {
@@ -229,5 +248,31 @@ describe('Main CMS 发布链与快照读取', () => {
     expect(list.some((record) => record.status === 'FAILED')).toBe(true)
 
     await new Promise<void>((resolve) => failing.close(() => resolve()))
+  })
+})
+
+describe('isEcosystemProductUrl（D-2 域后缀校验器）', () => {
+  const PROD = ['digitalscopelab.com']
+  const STAGING = ['digitalscopelab.com', 'test.digitalscopelab.com']
+
+  it('生产默认：生态子域 ✓；伪造/外域/深路径/http ✗', () => {
+    expect(isEcosystemProductUrl('https://blog.digitalscopelab.com', PROD)).toBe(true)
+    expect(isEcosystemProductUrl('https://blog.digitalscopelab.com/', PROD)).toBe(true)
+    expect(isEcosystemProductUrl('https://blog.digitalscopelab.com/posts', PROD)).toBe(false)
+    expect(isEcosystemProductUrl('http://blog.digitalscopelab.com', PROD)).toBe(false)
+    expect(isEcosystemProductUrl('https://example.com', PROD)).toBe(false)
+    expect(isEcosystemProductUrl('not-a-url', PROD)).toBe(false)
+  })
+
+  it('边界攻击：后缀伪装域被拒（非 wildcard 信任）', () => {
+    expect(isEcosystemProductUrl('https://blog.digitalscopelab.com.attacker.io', PROD)).toBe(false)
+    expect(isEcosystemProductUrl('https://digitalscopelab.com.evil.net', STAGING)).toBe(false)
+    expect(isEcosystemProductUrl('https://evil.test.digitalscopelab.com.fake', STAGING)).toBe(false)
+  })
+
+  it('staging 后缀：三级产品域 ✓（未配置时仍拒）', () => {
+    expect(isEcosystemProductUrl('https://blog.test.digitalscopelab.com', PROD)).toBe(false)
+    expect(isEcosystemProductUrl('https://blog.test.digitalscopelab.com', STAGING)).toBe(true)
+    expect(isEcosystemProductUrl('https://test.digitalscopelab.com', STAGING)).toBe(true)
   })
 })

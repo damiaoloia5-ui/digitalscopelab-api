@@ -6,7 +6,7 @@ import { createApp } from '../src/app'
 import { resetEnvCacheForTest } from '../src/config/env'
 import { prisma } from '../src/lib/prisma'
 import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
-import { loginAndGetCookie } from './helpers'
+import { loginAndGetCookie, resetPlatformDatabase } from './helpers'
 
 /**
  * Blog Authoring v1：URL 导入（SSRF 硬防护 + 保守 HTML 清洗）。
@@ -16,11 +16,7 @@ import { loginAndGetCookie } from './helpers'
 const app = createApp()
 
 async function resetDatabase(): Promise<void> {
-  await prisma.adminActionLog.deleteMany()
-  await prisma.session.deleteMany()
-  await prisma.verificationCode.deleteMany()
-  await prisma.authIdentity.deleteMany()
-  await prisma.user.deleteMany()
+  await resetPlatformDatabase()
 }
 
 async function loginAdmin(phone: string): Promise<string> {

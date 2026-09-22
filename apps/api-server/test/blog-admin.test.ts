@@ -5,7 +5,7 @@ import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
 import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
 import { getBlogPrisma } from '../src/modules/blog/blog.client'
-import { loginAndGetCookie } from './helpers'
+import { loginAndGetCookie, resetPlatformDatabase } from './helpers'
 
 /** Blog CMS 写侧契约（Ecosystem v1 / Phase 3，ADR-022）：鉴权、状态机、审计 */
 
@@ -13,12 +13,7 @@ const app = createApp()
 const blog = getBlogPrisma()
 
 async function resetDatabase(): Promise<void> {
-  await prisma.adminActionLog.deleteMany()
-  await prisma.siteConfig.deleteMany()
-  await prisma.session.deleteMany()
-  await prisma.verificationCode.deleteMany()
-  await prisma.authIdentity.deleteMany()
-  await prisma.user.deleteMany()
+  await resetPlatformDatabase()
 
   await blog.revision.deleteMany()
   await blog.oldSlug.deleteMany()
