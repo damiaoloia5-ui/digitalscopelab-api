@@ -25,7 +25,11 @@ upstream digitalscopelab_api {
 
 # ---------- apex（HTTP→HTTPS 归一 + www→apex） ----------
 # ADR-020：digitalscopelab.com apex 永久归属独立仓库 digitalscopelab-main
-# （SSG 品牌总站；其完整 server 配置见该仓库 deploy/nginx 样例）。
+# （SSG 品牌总站；main 仓 docs/nginx/digitalscopelab.conf.sample 亦提供完整 apex 配置）。
+# ⚠ Phase 6.7 审计提示：两份样例不可同时安装——server_name 重复会触发
+# "conflicting server name" 告警且后加载块被忽略。二选一：
+#   - 以本文件为单一事实源（含全部六域）→ 忽略 main 仓样例；
+#   - 以 main 仓样例管 apex → 删除本文件 apex 两段（80 归一 + 443 canonical）。
 # 注意：apex 的 80 端口只此一个 server 块（此前存在重复定义，第二个块会被 Nginx 忽略并告警，已删）
 server {
     listen 80;
@@ -72,8 +76,10 @@ server {
         try_files $uri =404;
     }
 
-    # SPA 回退
-    location / { try_files $uri $uri/ /index.html; }
+    # SSG 回退（Phase 6.7 修复：apex 为 vite-ssg 静态站——$uri.html + 真 404，
+    # 不用 SPA fallback 把未知路径返回 200/index.html 造成 soft-404）
+    location / { try_files $uri $uri.html $uri/ =404; }
+    error_page 404 /404.html;
 
     # API 反向代理（如与主站同域，则启用；分域名部署时放在 api 站点内）
     # location /api/ {
@@ -162,7 +168,7 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Robots-Tag "noindex, nofollow" always;
 
-    root /var/www/admin;
+    root /var/www/digitalscopelab/admin;
     index index.html;
 
     location /assets/ {

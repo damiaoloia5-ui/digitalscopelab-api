@@ -22,7 +22,7 @@
 - [ ] 传输 API 包与三个前端 dist
 - [ ] 服务器环境变量就绪：`NODE_ENV=production`、`CORS_ORIGINS=<真实前端域名>`、`DATABASE_URL`、`TRUST_PROXY=true`
 - [ ] Schema 有变更时：`prisma migrate deploy`
-- [ ] `pm2 restart digitalscopelab-api --update-env && pm2 save`
+- [ ] `pm2 restart dsl-platform-api --update-env && pm2 save`
 - [ ] 验证：`/health` 200、`/api/v1/health/ready` 数据库 up、三站点可访问
 - [ ] 观察 `pm2 logs` 与内存占用（预期远低于 350M）
 
