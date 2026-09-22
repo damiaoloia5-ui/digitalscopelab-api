@@ -27,7 +27,11 @@ describe('parseAndValidateEnv', () => {
 
   it('F-12：Intelligence 代理配置需成对且 BASE_URL 须为 http(s)://（仅设一半拒绝启动）', () => {
     expect(() =>
-      parseAndValidateEnv({ ...base, NODE_ENV: 'development', INTELLIGENCE_BASE_URL: 'http://127.0.0.1:3200' }),
+      parseAndValidateEnv({
+        ...base,
+        NODE_ENV: 'development',
+        INTELLIGENCE_BASE_URL: 'http://127.0.0.1:3200',
+      }),
     ).toThrow(EnvValidationError)
     expect(() =>
       parseAndValidateEnv({ ...base, NODE_ENV: 'development', INTELLIGENCE_SERVICE_TOKEN: 'tok' }),
