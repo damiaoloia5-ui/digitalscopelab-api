@@ -5,6 +5,8 @@ import type {
   DefaultValueAst,
   ForeignKeyReference,
   ParseIssue,
+  ParseIssueCategory,
+  ParseIssueSeverity,
   ParseResult,
   ReferenceOption,
   TableConstraintAst,
@@ -16,7 +18,8 @@ import { tokenize, type Token } from './tokenizer'
  *
  * 设计要点：
  * - 非致命错误恢复：单条语句解析失败时记录 issue（行列）并跳到下一个 `;` 继续；
- * - 非 CREATE TABLE 语句（INSERT/DROP/ALTER…）跳过并记录 issue；
+ * - 非 CREATE TABLE 语句（INSERT/DROP/ALTER…）按 SQL-MESSAGE-UX-01 分类跳过并记录
+ *   （ignored-dml / dump-directive 为 info，schema-gap 为 warning，语法错误为 fatal）；
  * - 不追求覆盖全部 MySQL 语法，目标是真实课设/建库脚本的高质量子集。
  */
 
@@ -41,13 +44,56 @@ const REFERENCE_OPTIONS: Record<string, ReferenceOption> = {
   'SET DEFAULT': 'SET DEFAULT',
 }
 
+/** SQL-MESSAGE-UX-01：issue 元数据（severity/category/messageKey/params） */
+export interface ParseIssueMeta {
+  severity?: ParseIssueSeverity
+  category?: ParseIssueCategory
+  messageKey?: string
+  params?: Record<string, string | number>
+}
+
+/** 非结构 DML：对 ER 提取无影响，info 级折叠呈现 */
+const DML_KEYWORDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'MERGE', 'TRUNCATE'])
+
+/** mysqldump / 客户端会话指令：对 ER 提取无影响，info 级折叠呈现 */
+const DUMP_DIRECTIVE_KEYWORDS = new Set([
+  'SET',
+  'LOCK',
+  'UNLOCK',
+  'DELIMITER',
+  'START',
+  'COMMIT',
+  'ROLLBACK',
+  'BEGIN',
+  'USE',
+  'CALL',
+  'ANALYZE',
+  'OPTIMIZE',
+  'FLUSH',
+  'RESET',
+  'PURGE',
+  'SHOW',
+  'DESCRIBE',
+  'DESC',
+  'EXPLAIN',
+  'GRANT',
+  'REVOKE',
+])
+
+/** 改变结构但 0.13 不支持的语句：warning 级（schema-gap），不冒充成功 */
+const SCHEMA_GAP_KEYWORDS = new Set(['DROP', 'RENAME', 'CREATE', 'ALTER', 'COMMENT'])
+
 class ParseError extends Error {
+  readonly meta: ParseIssueMeta
+
   constructor(
     readonly token: Token,
     message: string,
+    meta: ParseIssueMeta = {},
   ) {
     super(message)
     this.name = 'ParseError'
+    this.meta = meta
   }
 }
 
@@ -70,14 +116,21 @@ export class SqlParser {
         if (error instanceof ParseError) {
           this.issues.push({
             message: error.message,
+            messageKey: error.meta.messageKey ?? 'sql.issueSyntax',
+            params: error.meta.params,
             line: error.token.line,
             column: error.token.column,
+            severity: error.meta.severity ?? 'fatal',
+            category: error.meta.category ?? 'syntax',
           })
         } else {
           this.issues.push({
             message: '解析器内部错误',
+            messageKey: 'sql.issueInternal',
             line: this.peek().line,
             column: this.peek().column,
+            severity: 'fatal',
+            category: 'syntax',
           })
         }
         this.recoverToStatementEnd()
@@ -102,15 +155,39 @@ export class SqlParser {
     if (this.peek().upper !== 'CREATE') {
       const startToken = this.peek()
       const keyword = startToken.upper || startToken.value || '未知语句'
+      // SQL-MESSAGE-UX-01：按语句性质分类——DML/dump 指令为 info（安全忽略），
+      // 结构性语句（DROP/CREATE VIEW 等）为 warning（schema-gap，不冒充成功）。
+      const category: ParseIssueCategory = DML_KEYWORDS.has(keyword)
+        ? 'ignored-dml'
+        : DUMP_DIRECTIVE_KEYWORDS.has(keyword)
+          ? 'dump-directive'
+          : SCHEMA_GAP_KEYWORDS.has(keyword)
+            ? 'schema-gap'
+            : 'syntax'
+      const severity: ParseIssueSeverity = category === 'syntax' ? 'fatal' : 'info'
       throw new ParseError(
         startToken,
         `已跳过不支持的语句（${keyword}…），仅支持 CREATE TABLE / ALTER TABLE ADD`,
+        {
+          severity: category === 'schema-gap' ? 'warning' : severity,
+          category,
+          messageKey: 'sql.issueSkippedStatement',
+          params: { keyword },
+        },
       )
     }
 
     const startToken = this.next() // CREATE
     if (this.peek().upper !== 'TABLE') {
-      throw new ParseError(this.peek(), '仅支持 CREATE TABLE 语句（CREATE VIEW/DATABASE 等不支持）')
+      throw new ParseError(
+        this.peek(),
+        '仅支持 CREATE TABLE 语句（CREATE VIEW/DATABASE 等不支持）',
+        {
+          severity: 'warning',
+          category: 'schema-gap',
+          messageKey: 'sql.issueCreateNonTable',
+        },
+      )
     }
     this.next() // TABLE
     if (this.peek().upper === 'IF') {
@@ -122,12 +199,16 @@ export class SqlParser {
 
     const qualifiedName = this.readQualifiedName()
     if (qualifiedName === null) {
-      throw new ParseError(this.peek(), '缺少表名')
+      throw new ParseError(this.peek(), '缺少表名', { messageKey: 'sql.issueMissingTableName' })
     }
 
     // CREATE TABLE ... LIKE / AS SELECT 不支持
     if (this.peek().type === 'punct' && this.peek().value !== '(') {
-      throw new ParseError(this.peek(), '不支持 CREATE TABLE LIKE / AS SELECT 形式')
+      throw new ParseError(this.peek(), '不支持 CREATE TABLE LIKE / AS SELECT 形式', {
+        severity: 'warning',
+        category: 'schema-gap',
+        messageKey: 'sql.issueCreateLike',
+      })
     }
     this.expectPunct('(')
 
@@ -138,7 +219,9 @@ export class SqlParser {
       this.skipSemis()
       if (this.isPunct(')')) break
       if (this.peek().type === 'eof') {
-        throw new ParseError(this.peek(), '语句未闭合：缺少右括号')
+        throw new ParseError(this.peek(), '语句未闭合：缺少右括号', {
+          messageKey: 'sql.issueUnclosedParen',
+        })
       }
 
       if (this.looksLikeConstraint()) {
@@ -176,8 +259,12 @@ export class SqlParser {
     if (this.statementsByName.has(statement.table)) {
       this.issues.push({
         message: `表 ${statement.table} 被重复定义（以最后一次为准）`,
+        messageKey: 'sql.issueDuplicateTable',
+        params: { table: statement.table },
         line: startToken.line,
         column: startToken.column,
+        severity: 'warning',
+        category: 'compatibility',
       })
       const previousIndex = this.statements.findIndex((item) => item.table === statement.table)
       if (previousIndex >= 0) this.statements.splice(previousIndex, 1)
@@ -196,11 +283,19 @@ export class SqlParser {
     const startToken = this.next() // ALTER
     this.expectIdent('TABLE')
     const tableName = this.readQualifiedName()
-    if (tableName === null) throw new ParseError(this.peek(), 'ALTER TABLE 后缺少表名')
+    if (tableName === null)
+      throw new ParseError(this.peek(), 'ALTER TABLE 后缺少表名', {
+        messageKey: 'sql.issueAlterMissingName',
+      })
     const table = tableName.split('.').pop() ?? tableName
     const statement = this.statementsByName.get(table)
     if (statement === undefined) {
-      throw new ParseError(startToken, `ALTER TABLE ${table}：找不到对应的 CREATE TABLE`)
+      throw new ParseError(startToken, `ALTER TABLE ${table}：找不到对应的 CREATE TABLE`, {
+        severity: 'warning',
+        category: 'schema-gap',
+        messageKey: 'sql.issueAlterNoTable',
+        params: { table },
+      })
     }
 
     if (this.peek().upper !== 'ADD') {
@@ -208,8 +303,12 @@ export class SqlParser {
       this.recoverToStatementEnd()
       this.issues.push({
         message: `ALTER TABLE ${table} 使用了暂不支持的子句（${unsupported}…），已跳过`,
+        messageKey: 'sql.issueAlterUnsupported',
+        params: { table, clause: unsupported },
         line: startToken.line,
         column: startToken.column,
+        severity: 'warning',
+        category: 'schema-gap',
       })
       return
     }
@@ -368,7 +467,10 @@ export class SqlParser {
           case 'COMMENT': {
             this.next()
             const text = this.peek()
-            if (text.type !== 'string') throw new ParseError(text, 'COMMENT 后应为字符串')
+            if (text.type !== 'string')
+              throw new ParseError(text, 'COMMENT 后应为字符串', {
+                messageKey: 'sql.issueCommentString',
+              })
             this.next()
             column.comment = unescapeString(text.value)
             continue
@@ -432,7 +534,12 @@ export class SqlParser {
             continue
           }
           default: {
-            throw new ParseError(token, `无法识别的列选项「${token.value}」`)
+            throw new ParseError(token, `无法识别的列选项「${token.value}」`, {
+              severity: 'warning',
+              category: 'schema-gap',
+              messageKey: 'sql.issueUnknownColumnOption',
+              params: { option: token.value },
+            })
           }
         }
       }
@@ -443,7 +550,10 @@ export class SqlParser {
         continue
       }
 
-      throw new ParseError(token, `意外的记号「${token.value || token.type}」`)
+      throw new ParseError(token, `意外的记号「${token.value || token.type}」`, {
+        messageKey: 'sql.issueUnexpectedToken',
+        params: { token: token.value || token.type },
+      })
     }
 
     column.span.endLine = this.prev().line
@@ -453,7 +563,8 @@ export class SqlParser {
 
   private parseColumnType(): ColumnTypeAst {
     const base = this.peek()
-    if (base.type !== 'ident') throw new ParseError(base, '缺少列类型')
+    if (base.type !== 'ident')
+      throw new ParseError(base, '缺少列类型', { messageKey: 'sql.issueMissingColumnType' })
 
     let name = this.next().upper
 
@@ -539,7 +650,8 @@ export class SqlParser {
     if (token.type === 'punct' && token.value === '-') {
       this.next()
       const value = this.peek()
-      if (value.type !== 'number') throw new ParseError(value, '负号后应为数字')
+      if (value.type !== 'number')
+        throw new ParseError(value, '负号后应为数字', { messageKey: 'sql.issueNegativeNumber' })
       this.next()
       return { kind: 'literal', value: `-${value.value}` }
     }
@@ -569,7 +681,7 @@ export class SqlParser {
       return { kind: 'expression', value: this.captureParenthesized() }
     }
 
-    throw new ParseError(token, '无法解析 DEFAULT 值')
+    throw new ParseError(token, '无法解析 DEFAULT 值', { messageKey: 'sql.issueDefaultValue' })
   }
 
   /** 消费 CURRENT_TIMESTAMP [(n)]，返回精度 */
@@ -674,12 +786,17 @@ export class SqlParser {
       )
     }
 
-    throw new ParseError(this.peek(), '无法解析的表级定义')
+    throw new ParseError(this.peek(), '无法解析的表级定义', {
+      messageKey: 'sql.issueTableDefinition',
+    })
   }
 
   private parseReference(): ForeignKeyReference {
     const tableName = this.readQualifiedName()
-    if (tableName === null) throw new ParseError(this.peek(), 'REFERENCES 后缺少表名')
+    if (tableName === null)
+      throw new ParseError(this.peek(), 'REFERENCES 后缺少表名', {
+        messageKey: 'sql.issueReferencesName',
+      })
 
     const reference: ForeignKeyReference = { table: tableName, columns: [] }
     if (this.isPunct('(')) {
@@ -697,14 +814,18 @@ export class SqlParser {
         this.next()
         const action = this.next()
         if (action.upper !== 'DELETE' && action.upper !== 'UPDATE') {
-          throw new ParseError(action, 'ON 后应为 DELETE 或 UPDATE')
+          throw new ParseError(action, 'ON 后应为 DELETE 或 UPDATE', {
+            messageKey: 'sql.issueOnAction',
+          })
         }
         let option: ReferenceOption
         if (this.peek().upper === 'SET') {
           this.next()
           const second = this.next().upper
           if (second !== 'NULL' && second !== 'DEFAULT') {
-            throw new ParseError(this.prev(), 'SET 后应为 NULL 或 DEFAULT')
+            throw new ParseError(this.prev(), 'SET 后应为 NULL 或 DEFAULT', {
+              messageKey: 'sql.issueOnSetAction',
+            })
           }
           option = REFERENCE_OPTIONS[`SET ${second}`] ?? 'SET NULL'
         } else {
@@ -806,7 +927,9 @@ export class SqlParser {
           comment = unescapeString(text.value)
           continue
         }
-        throw new ParseError(text, '表 COMMENT 应为字符串')
+        throw new ParseError(text, '表 COMMENT 应为字符串', {
+          messageKey: 'sql.issueCommentString',
+        })
       }
 
       // 常规选项：ident [= value | (value)]；连写选项（DEFAULT CHARSET=utf8mb4）同样处理
@@ -870,9 +993,15 @@ export class SqlParser {
     if (!this.isPunct(value)) {
       const token = this.peek()
       if (token.type === 'eof') {
-        throw new ParseError(token, `语句未闭合：缺少「${value}」`)
+        throw new ParseError(token, `语句未闭合：缺少「${value}」`, {
+          messageKey: 'sql.issueUnclosedExpect',
+          params: { value },
+        })
       }
-      throw new ParseError(token, `期望「${value}」`)
+      throw new ParseError(token, `期望「${value}」`, {
+        messageKey: 'sql.issueExpectPunct',
+        params: { value },
+      })
     }
     this.next()
   }
@@ -880,14 +1009,21 @@ export class SqlParser {
   private expectIdent(upper: string): void {
     const token = this.peek()
     if (token.type !== 'ident' || token.upper !== upper) {
-      throw new ParseError(token, `期望关键字 ${upper}`)
+      throw new ParseError(token, `期望关键字 ${upper}`, {
+        messageKey: 'sql.issueExpectKeyword',
+        params: { keyword: upper },
+      })
     }
     this.next()
   }
 
   private readIdentifier(what: string): string {
     const token = this.peek()
-    if (token.type !== 'ident') throw new ParseError(token, `期望${what}`)
+    if (token.type !== 'ident')
+      throw new ParseError(token, `期望${what}`, {
+        messageKey: 'sql.issueExpect',
+        params: { what },
+      })
     return this.next().value
   }
 
@@ -906,7 +1042,10 @@ export class SqlParser {
   private readUnsignedInteger(what: string): number {
     const token = this.peek()
     if (token.type !== 'number' || !/^\d+$/.test(token.value)) {
-      throw new ParseError(token, `期望${what}（数字）`)
+      throw new ParseError(token, `期望${what}（数字）`, {
+        messageKey: 'sql.issueExpectNumber',
+        params: { what },
+      })
     }
     this.next()
     return Number(token.value)

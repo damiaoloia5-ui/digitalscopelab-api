@@ -75,10 +75,24 @@ export interface CreateTableStatementAst {
   span: SourceSpan
 }
 
+/** SQL-MESSAGE-UX-01：问题严重度——fatal=解析失败/语法错误（红色）；warning=结构语义缺口（琥珀）；info=安全忽略（折叠） */
+export type ParseIssueSeverity = 'fatal' | 'warning' | 'info'
+
+/** 问题类别：syntax=语法；schema-gap=暂不支持的 schema 语义（v0.14）；ignored-dml=非结构 DML；
+ *  dump-directive=mysqldump/客户端指令；compatibility=兼容性提示（重复定义等） */
+export type ParseIssueCategory =
+  'syntax' | 'schema-gap' | 'ignored-dml' | 'dump-directive' | 'compatibility'
+
 export interface ParseIssue {
+  /** 中文兜底文案（diagram-core 自包含；UI 层优先按 messageKey 走词典） */
   message: string
+  /** 词典键（sql.* 命名空间）——UI 双语呈现的数据源 */
+  messageKey: string
+  params?: Record<string, string | number>
   line: number
   column: number
+  severity: ParseIssueSeverity
+  category: ParseIssueCategory
 }
 
 export interface ParseResult {

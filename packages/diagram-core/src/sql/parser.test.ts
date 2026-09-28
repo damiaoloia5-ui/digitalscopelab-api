@@ -324,3 +324,128 @@ describe('parseSql 真实课设样例（学生选课系统）', () => {
     expect(fks).toHaveLength(3)
   })
 })
+
+/* ---------------- SQL-MESSAGE-UX-01：severity / category 分类 ---------------- */
+
+describe('parseSql 问题分类（SQL-MESSAGE-UX-01）', () => {
+  it('DML（INSERT/UPDATE/DELETE/TRUNCATE）→ info / ignored-dml', () => {
+    const result = parseSql(`
+      INSERT INTO a VALUES (1);
+      UPDATE a SET id = 2;
+      DELETE FROM a;
+      TRUNCATE TABLE a;
+      CREATE TABLE a (id INT);
+    `)
+    const dml = result.issues.filter((issue) => issue.category === 'ignored-dml')
+    expect(dml).toHaveLength(4)
+    for (const issue of dml) {
+      expect(issue.severity).toBe('info')
+      expect(issue.messageKey).toBe('sql.issueSkippedStatement')
+    }
+  })
+
+  it('dump/会话指令（SET/LOCK/UNLOCK/DELIMITER/START TRANSACTION）→ info / dump-directive', () => {
+    const result = parseSql(`
+      SET NAMES utf8mb4;
+      SET FOREIGN_KEY_CHECKS = 0;
+      LOCK TABLES a WRITE;
+      UNLOCK TABLES;
+      DELIMITER ;;
+      START TRANSACTION;
+      CREATE TABLE a (id INT);
+    `)
+    const directives = result.issues.filter((issue) => issue.category === 'dump-directive')
+    expect(directives).toHaveLength(6)
+    for (const issue of directives) expect(issue.severity).toBe('info')
+  })
+
+  it('mysqldump 场景聚合：零 fatal，表结构完整提取，dump 指令全部折叠为 info', () => {
+    const dump = `
+      SET NAMES utf8mb4;
+      SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0;
+      DROP TABLE IF EXISTS \`course\`;
+      CREATE TABLE \`student\` (
+        \`id\` BIGINT NOT NULL AUTO_INCREMENT,
+        \`name\` VARCHAR(40) NOT NULL,
+        PRIMARY KEY (\`id\`)
+      ) ENGINE=InnoDB;
+      CREATE TABLE \`course\` (
+        \`id\` BIGINT NOT NULL,
+        \`student_id\` BIGINT NOT NULL,
+        PRIMARY KEY (\`id\`),
+        CONSTRAINT \`fk\` FOREIGN KEY (\`student_id\`) REFERENCES \`student\`(\`id\`)
+      ) ENGINE=InnoDB;
+      LOCK TABLES \`student\` WRITE;
+      UNLOCK TABLES;
+      SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS;
+    `
+    const result = parseSql(dump)
+    expect(result.statements.map((s) => s.table)).toEqual(['student', 'course'])
+    const fatal = result.issues.filter((issue) => issue.severity === 'fatal')
+    expect(fatal).toHaveLength(0)
+    expect(
+      result.issues.filter((issue) => issue.category === 'dump-directive').length,
+    ).toBeGreaterThanOrEqual(5)
+    expect(
+      result.issues.some(
+        (issue) => issue.category === 'schema-gap' || issue.category === 'dump-directive',
+      ),
+    ).toBe(true)
+  })
+
+  it('schema-gap：ALTER MODIFY 与 CREATE VIEW → warning（不冒充成功）', () => {
+    const result = parseSql(`
+      CREATE TABLE a (id INT);
+      ALTER TABLE a MODIFY COLUMN id BIGINT;
+      CREATE VIEW v_a AS SELECT id FROM a;
+    `)
+    const gaps = result.issues.filter((issue) => issue.category === 'schema-gap')
+    expect(gaps.length).toBeGreaterThanOrEqual(2)
+    for (const issue of gaps) {
+      expect(issue.severity).toBe('warning')
+    }
+    expect(gaps.some((issue) => issue.messageKey === 'sql.issueAlterUnsupported')).toBe(true)
+    expect(gaps.some((issue) => issue.messageKey === 'sql.issueCreateNonTable')).toBe(true)
+  })
+
+  it('重复定义 → warning / compatibility（含 messageKey 与参数）', () => {
+    const result = parseSql(`
+      CREATE TABLE a (id INT);
+      CREATE TABLE a (id BIGINT);
+    `)
+    expect(result.issues).toHaveLength(1)
+    expect(result.issues[0]).toMatchObject({
+      severity: 'warning',
+      category: 'compatibility',
+      messageKey: 'sql.issueDuplicateTable',
+    })
+    expect(result.issues[0]?.params).toEqual({ table: 'a' })
+  })
+
+  it('真实语法错误 → fatal / syntax（含词典键）', () => {
+    const result = parseSql('CREATE TABLE (id INT);')
+    expect(result.issues.length).toBeGreaterThanOrEqual(1)
+    expect(result.issues[0]?.severity).toBe('fatal')
+    expect(result.issues[0]?.category).toBe('syntax')
+    expect(result.issues[0]?.messageKey).toBe('sql.issueMissingTableName')
+  })
+
+  it('全部 issue 携带 messageKey（UI 双语渲染契约）', () => {
+    const result = parseSql(`
+      SET NAMES utf8mb4;
+      INSERT INTO x VALUES (1);
+      CREATE TABLE a (id INT);
+      ALTER TABLE a MODIFY id BIGINT;
+      CREATE TABLE a (id INT);
+      CREATE TABLE broken (;
+    `)
+    expect(result.issues.length).toBeGreaterThan(0)
+    for (const issue of result.issues) {
+      expect(issue.messageKey).toMatch(/^sql\./)
+      expect(['fatal', 'warning', 'info']).toContain(issue.severity)
+      expect(['syntax', 'schema-gap', 'ignored-dml', 'dump-directive', 'compatibility']).toContain(
+        issue.category,
+      )
+    }
+  })
+})
