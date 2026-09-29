@@ -116,3 +116,24 @@ model MainPublishRecord {
   createdAt   DateTime @default(now())
   completedAt DateTime?
 }
+
+/// Tools 站点按日聚合访问统计（Round-2 §16）。
+/// 只存日聚合：不存原始日志、不存访客指纹、不存任何用户输入内容。
+/// 幂等：同一日期重新聚合走 upsert 覆盖；无 locale 维度——Tools 双语为
+/// 客户端切换（URL 无语言标记），访问日志无法安全推导语言（诚实省略）。
+model ToolDailyAggregate {
+  /// YYYY-MM-DD（服务器本地日期，按天聚合键）
+  date              String
+  /// home / json / jwt / base64 / uuid / regex / markdown / timestamp / cron / other
+  toolSlug          String
+  /// UA 粗分类：mobile / desktop / unknown
+  deviceClass       String
+  pageViews         Int
+  /// 估算日活访客（日盐化 HMAC token 当日去重；非账号级精确值）
+  estimatedVisitors Int
+  /// 该分组的 404 响应数
+  notFoundCount     Int
+
+  @@id([date, toolSlug, deviceClass])
+  @@index([date])
+}

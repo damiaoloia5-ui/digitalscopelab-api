@@ -173,7 +173,12 @@ function pinnedAgent(): Dispatcher {
     connect: {
       // undici LookupFunction 签名：忽略请求主机名，只返回已验证地址（钉扎语义）
       lookup: ((_hostname: string, _options: never, callback: (...args: never[]) => unknown) => {
-        ;(callback as unknown as (err: null, list: Array<{ address: string; family: number }>) => void)(null, addresses)
+        ;(
+          callback as unknown as (
+            err: null,
+            list: Array<{ address: string; family: number }>,
+          ) => void
+        )(null, addresses)
       }) as never,
     },
   })

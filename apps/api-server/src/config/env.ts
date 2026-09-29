@@ -80,6 +80,10 @@ export interface EnvConfig {
   mainPublishWebhookSecretNext: string | null
   /** Blog 发布 Webhook 签名密钥轮换值（同上） */
   blogPublishWebhookSecretNext: string | null
+  /** Tools 访问分析——访客 token 日盐（缺省开发盐，部署侧必须配置随机值） */
+  toolsAnalyticsSalt: string
+  /** Tools 访问分析——数据源标记（local-sample / live） */
+  toolsAnalyticsSource: 'local-sample' | 'live'
 }
 
 export class EnvValidationError extends Error {
@@ -154,6 +158,12 @@ const envSchema = z.object({
    *  仅做 schema 声明与启动期错配校验；路由保持逐请求动态读取（轮换与
    *  fail-closed 503/501 语义不变，空串=未设置与路由口径一致）。*/
   INTELLIGENCE_BASE_URL: z.string().optional(),
+  /** Round-2 §13：Tools 访问分析——访客 token 日盐（HMAC key）；
+   *  缺省用开发盐（确定性），部署侧必须显式配置随机值。*/
+  TOOLS_ANALYTICS_SALT: z.string().optional(),
+  /** Round-2 §14：数据源诚实标记——local-sample=本地样例日志 / live=部署真实日志；
+   *  缺省 local-sample：未接入部署日志前 Admin 恒显示「本地样例」。*/
+  TOOLS_ANALYTICS_SOURCE: z.enum(['local-sample', 'live']).default('local-sample'),
   INTELLIGENCE_SERVICE_TOKEN: z.string().optional(),
   MAIN_REBUILD_SECRET: z.string().optional(),
   MAIN_REBUILD_SECRET_NEXT: z.string().optional(),
@@ -303,6 +313,8 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     cmsReadTokenNext: value.CMS_READ_TOKEN_NEXT?.trim() || null,
     mainPublishWebhookSecretNext: value.MAIN_PUBLISH_WEBHOOK_SECRET_NEXT?.trim() || null,
     blogPublishWebhookSecretNext: value.BLOG_PUBLISH_WEBHOOK_SECRET_NEXT?.trim() || null,
+    toolsAnalyticsSalt: value.TOOLS_ANALYTICS_SALT?.trim() || 'dsl-tools-analytics-dev-salt',
+    toolsAnalyticsSource: value.TOOLS_ANALYTICS_SOURCE,
   }
 }
 

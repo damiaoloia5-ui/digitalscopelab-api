@@ -290,9 +290,9 @@ describe('Main CMS 读路径容错（QA-B1）', () => {
 
     const tools = await request(app).get('/api/v1/admin/main/tools').set('Cookie', cookie)
     expect(tools.status).toBe(200)
-    const badTool = (tools.body.data.tools as Array<{ id: string; tagline: { zhCN: string } }>).find(
-      (row) => row.id === 'qa-bad-tool',
-    )
+    const badTool = (
+      tools.body.data.tools as Array<{ id: string; tagline: { zhCN: string } }>
+    ).find((row) => row.id === 'qa-bad-tool')
     expect(badTool?.tagline.zhCN).toContain('数据格式异常')
 
     const services = await request(app).get('/api/v1/admin/main/services').set('Cookie', cookie)

@@ -1,5 +1,4 @@
 import { APP_VERSION } from '@digitalscopelab/config'
-import { maskEmail, maskPhone } from '@digitalscopelab/utils'
 import { z } from 'zod'
 
 import { getEnv } from '../../config/env'
@@ -275,7 +274,7 @@ export async function listActionLogsPaged(query: ActionLogsQuery): Promise<Actio
   }))
 
   const last = records[records.length - 1]
-  const hasMore = records.length === safePageSize && (total > safePageSize)
+  const hasMore = records.length === safePageSize && total > safePageSize
   return {
     items,
     nextCursor: hasMore && last !== undefined ? last.createdAt.toISOString() : null,
@@ -397,26 +396,24 @@ function toAdminUserItem(user: {
     role: user.role,
     status: user.status,
     createdAt: user.createdAt.toISOString(),
+    // Round-2 §9 数据可见性契约：已认证管理员可见完整业务标识（手机号/邮箱/微信
+    // union id），不再 138****1234 式脱敏——管理/排障需要真实值；
+    // 凭据类（密码哈希等）任何情况下不进 Admin（见 ADMIN_DATA_VISIBILITY_CONTRACT.md）。
     identities: user.identities.map((identity) => ({
       provider: identity.provider,
-      identifier: maskIdentifier(identity.provider, identity.identifier),
+      identifier: identity.identifier,
     })),
     projectCount: user._count?.projects ?? 0,
   }
 }
 
-function maskIdentifier(provider: string, identifier: string): string {
-  if (provider === 'PHONE') return maskPhone(identifier)
-  if (provider === 'EMAIL') return maskEmail(identifier)
-  return identifier.length > 8 ? `${identifier.slice(0, 4)}****${identifier.slice(-2)}` : '****'
-}
-
+/** 项目属主展示（§9：完整标识 + 渠道前缀，管理员排障需要真实值） */
 function ownerLabel(identities: Array<{ provider: string; identifier: string }>): string {
   const phone = identities.find((identity) => identity.provider === 'PHONE')
-  if (phone !== undefined) return maskPhone(phone.identifier)
+  if (phone !== undefined) return `手机 ${phone.identifier}`
   const wechat = identities.find((identity) => identity.provider === 'WECHAT')
-  if (wechat !== undefined) return `微信 ${maskIdentifier('WECHAT', wechat.identifier)}`
+  if (wechat !== undefined) return `微信 ${wechat.identifier}`
   const email = identities.find((identity) => identity.provider === 'EMAIL')
-  if (email !== undefined) return maskEmail(email.identifier)
+  if (email !== undefined) return `邮箱 ${email.identifier}`
   return '未知'
 }

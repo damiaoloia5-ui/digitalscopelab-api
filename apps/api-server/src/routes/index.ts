@@ -13,6 +13,7 @@ import { mediaPublicRouter } from '../modules/blog/media.routes'
 import { mainAdminRouter, mainCmsPublicRouter } from '../modules/main-cms/main.routes'
 import { mainRebuildRouter } from '../modules/main-cms/main-rebuild.routes'
 import { createIntelligenceAdminRouter } from '../modules/intelligence/intelligence.routes'
+import { toolsAdminRouter } from '../modules/tools-analytics/tools-analytics.routes'
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
@@ -243,5 +244,7 @@ apiV1Router.use('/cms/main', mainCmsPublicRouter)
 apiV1Router.use('/hooks/main', mainRebuildRouter)
 // Phase 6.8 P1-1：Admin Intelligence 运营面（requireAdmin 认证代理 → intelligence server）
 apiV1Router.use('/admin/intelligence', createIntelligenceAdminRouter())
+// Round-2 §11：Admin Tools 运营/分析（只读日聚合，LOCAL_SAMPLE/LIVE 诚实标记）
+apiV1Router.use('/admin/tools', toolsAdminRouter)
 apiV1Router.use('/media', mediaPublicRouter)
 apiV1Router.use('/analytics', analyticsRouter)

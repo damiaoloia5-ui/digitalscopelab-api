@@ -43,9 +43,7 @@ async function seedLogs(n: number): Promise<void> {
 }
 
 async function logs(cookie: string, query = '') {
-  return request(app)
-    .get(`/api/v1/admin/logs${query}`)
-    .set('Cookie', cookie)
+  return request(app).get(`/api/v1/admin/logs${query}`).set('Cookie', cookie)
 }
 
 describe('GET /admin/logs 分页+过滤（P3-1）', () => {
@@ -101,7 +99,10 @@ describe('GET /admin/logs 分页+过滤（P3-1）', () => {
     await seedLogs(12)
     const res = await logs(cookie, '?product=main&action=post.update&pageSize=100')
     expect(res.status).toBe(200)
-    const data = res.body.data as { items: Array<{ product: string; action: string }>; total: number }
+    const data = res.body.data as {
+      items: Array<{ product: string; action: string }>
+      total: number
+    }
     for (const item of data.items) {
       expect(item.product).toBe('main')
       expect(item.action).toBe('post.update')

@@ -96,7 +96,10 @@ adminRouter.get('/logs', async (req, res, next) => {
     const parsed = LogsQuerySchema.safeParse(req.query)
     if (!parsed.success) {
       res.status(400).json({
-        error: { code: 'VALIDATION_ERROR', message: 'invalid logs query (product/action/before/pageSize)' },
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'invalid logs query (product/action/before/pageSize)',
+        },
       })
       return
     }

@@ -1,4 +1,4 @@
-import { Router, type Request, type RequestHandler, type Response } from 'express'
+import { Router, type RequestHandler, type Response } from 'express'
 
 import { requireAdmin } from '../../middleware/auth'
 import { sendFailure, sendSuccess } from '../../lib/response'

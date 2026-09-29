@@ -50,7 +50,8 @@ function stubUpstreamFetch(): void {
       return new Response(JSON.stringify(upstreamBody), {
         status: upstreamStatus,
         headers: { 'content-type': 'application/json' },
-      })    }),
+      })
+    }),
   )
 }
 

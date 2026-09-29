@@ -237,9 +237,10 @@ export async function listServices() {
     highlights:
       row.highlights === null
         ? null
-        : parseJsonColumnSafe<LocalizedText[]>(row.highlights, 'highlights', row.id)?.map(
-            (entry, index) => parseLocalizedSafe(JSON.stringify(entry), `highlights[${index}]`, row.id),
-          ),
+        : (parseJsonColumnSafe<LocalizedText[]>(row.highlights, 'highlights', row.id)?.map(
+            (entry, index) =>
+              parseLocalizedSafe(JSON.stringify(entry), `highlights[${index}]`, row.id),
+          ) ?? null),
   }))
 }
 

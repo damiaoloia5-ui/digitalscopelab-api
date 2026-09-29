@@ -84,15 +84,15 @@ describe('总览与用户管理', () => {
     expect(overview.body.data.sessions.active).toBeGreaterThanOrEqual(1)
   })
 
-  it('用户列表身份脱敏，搜索可用', async () => {
+  it('用户列表展示完整业务标识（§9 可见性契约），搜索可用', async () => {
     await loginAndGetCookie(app, '13833330001')
     const cookie = await loginAdmin('13833330002')
 
     const list = await request(app).get('/api/v1/admin/users').set('Cookie', cookie)
     expect(list.body.data.total).toBe(2)
     const identifiers = JSON.stringify(list.body.data)
-    expect(identifiers).not.toContain('13833330001')
-    expect(identifiers).toContain('138****0001')
+    // Round-2 §9：已认证管理员可见完整手机号（不再 138****0001 式脱敏）
+    expect(identifiers).toContain('13833330001')
 
     const searched = await request(app)
       .get('/api/v1/admin/users?search=13833330001')
