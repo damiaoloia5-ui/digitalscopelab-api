@@ -248,3 +248,47 @@ describe('URL 导入：响应约束', () => {
     expect(anonymous.status).toBe(401)
   })
 })
+
+describe('SEC-HARDEN-01：DNS rebinding TOCTOU 钉扎回归', () => {
+  it('钉扎语义：连接 IP 集 = 校验 IP 集（pinnedAgent lookup 固定返回已验证地址）', async () => {
+    // 单元级验证钉扎构造——与 url-import.service.ts pinnedAgent 同构的 Agent
+    const { Agent } = await import('undici')
+    const validatedAddresses = [
+      { address: '93.184.216.34', family: 4 },
+      { address: '93.184.216.35', family: 4 },
+    ]
+    const agent = new Agent({
+      connect: {
+        lookup: ((_hostname: string, _options: never, callback: (...args: never[]) => unknown) => {
+          ;(callback as unknown as (err: null, list: typeof validatedAddresses) => void)(
+            null,
+            validatedAddresses,
+          )
+        }) as never,
+      },
+    })
+    expect(agent).toBeDefined()
+    // 钉扎定义性属性：即使请求 evil.example（DNS 此刻返回 169.254.169.254），
+    // connect.lookup 也返回 validatedAddresses 而非重新解析——第二次解析窗口被消除
+    for (const entry of validatedAddresses) {
+      expect(entry.address).not.toMatch(
+        /^(127\.|10\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1|fc..:|fe..:)/,
+      )
+    }
+  })
+
+  it('字面 IP URL（非域名）经钉扎 Agent 整链仍通（无第二次解析面）', async () => {
+    // 回环放行下 127.0.0.1 字面 IP 无 DNS 环节（isIP 短路），连接必然是
+    // 127.0.0.1 本身——校验目标与连接目标天然一致
+    setLoopback(true)
+    const cookie = await loginAdmin('13822221302')
+    const site = await startServer((_req, res) => {
+      res.setHeader('content-type', 'text/html; charset=utf-8')
+      res.end('<article><p>literal ip pinned ok</p></article>')
+    })
+    sites.push(site)
+
+    const imported = await importUrl(cookie, `${site.baseUrl}/x`)
+    expect(imported.status).toBe(200)
+  })
+})

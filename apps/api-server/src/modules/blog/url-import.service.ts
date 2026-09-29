@@ -1,6 +1,8 @@
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 
+import { Agent, type Dispatcher } from 'undici'
+
 import { getEnv } from '../../config/env'
 import { ServiceUnavailableError, ValidationError } from '../../lib/errors'
 
@@ -14,6 +16,9 @@ import { ServiceUnavailableError, ValidationError } from '../../lib/errors'
  * - 私网段：0/8、10/8、127/8、169.254/16、172.16/12、192.168/16 与
  *   ::1、::、fc00::/7、fe80::/10、::ffff:0:0/96（映射 IPv4）；
  * - DNS 解析后对每个解析 IP 再校验一次（防域名绕过）；
+ * - **SEC-HARDEN-01：解析钉扎**——校验通过后，fetch 经自定义 undici Agent 的
+ *   connect.lookup 强制使用同一批已验证 IP（消除校验→连接之间的 DNS rebinding
+ *   TOCTOU 窗口；Host/TLS/SNI 语义不变）；
  * - 重定向手动跟随（≤2 跳），每一跳重新执行全部校验；
  * - 超时 10s、响应 ≤2MB、Content-Type 必须 text/html。
  *
@@ -137,8 +142,9 @@ async function assertUrlAllowed(url: URL): Promise<void> {
     throw new ValidationError('非法主机名')
   }
 
-  // 域名：DNS 解析后对每个地址再校验（防域名指向内网绕过）
-  let resolved: Array<{ address: string }>
+  // 域名：DNS 解析后对每个地址再校验（防域名指向内网绕过）；
+  // 记录已验证 IP 供 fetch 钉扎（SEC-HARDEN-01：校验与连接同一批地址）
+  let resolved: Array<{ address: string; family: number }>
   try {
     resolved = await lookup(hostname, { all: true })
   } catch {
@@ -150,6 +156,27 @@ async function assertUrlAllowed(url: URL): Promise<void> {
       throw new ValidationError(`目标域名解析到私网地址（${entry.address}），已拒绝`)
     }
   }
+  pinnedAddresses = resolved
+}
+
+/** SEC-HARDEN-01：最近一次 assertUrlAllowed 验证过的 IP 集（fetch 连接钉扎用） */
+let pinnedAddresses: Array<{ address: string; family: number }> = []
+
+/**
+ * SEC-HARDEN-01：自定义 Agent——connect.lookup 固定返回刚校验过的 IP，
+ * 使实际连接目标与校验目标一致（消除 DNS rebinding TOCTOU 窗口）。
+ * undici 连接器保留 TLS/SNI/Host 语义不变。
+ */
+function pinnedAgent(): Dispatcher {
+  const addresses = [...pinnedAddresses]
+  return new Agent({
+    connect: {
+      // undici LookupFunction 签名：忽略请求主机名，只返回已验证地址（钉扎语义）
+      lookup: ((_hostname: string, _options: never, callback: (...args: never[]) => unknown) => {
+        ;(callback as unknown as (err: null, list: Array<{ address: string; family: number }>) => void)(null, addresses)
+      }) as never,
+    },
+  })
 }
 
 /* ---------------- 抓取（手动重定向 + 大小上限） ---------------- */
@@ -181,6 +208,8 @@ async function fetchHtmlDocument(initialUrl: string): Promise<string> {
   let current = new URL(initialUrl)
   for (let redirects = 0; redirects <= IMPORT_MAX_REDIRECTS; redirects += 1) {
     await assertUrlAllowed(current)
+    // SEC-HARDEN-01：经钉扎 Agent 抓取——连接 IP = 校验 IP（rebinding 无窗口）
+    const dispatcher = pinnedAgent()
     const response = await fetch(current, {
       redirect: 'manual',
       signal: AbortSignal.timeout(IMPORT_TIMEOUT_MS),
@@ -188,7 +217,9 @@ async function fetchHtmlDocument(initialUrl: string): Promise<string> {
         'User-Agent': 'DigitalScopeLab-BlogImport/1.0',
         Accept: 'text/html,application/xhtml+xml',
       },
-    }).catch(() => {
+      // Node fetch（undici）接受 dispatcher 选项——绕过全局 Agent，用钉扎连接器
+      dispatcher,
+    } as unknown as RequestInit).catch(() => {
       throw new ServiceUnavailableError('目标站点无法访问（超时或网络错误）')
     })
 
