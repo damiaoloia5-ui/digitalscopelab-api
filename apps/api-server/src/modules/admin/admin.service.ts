@@ -211,6 +211,78 @@ export async function listProjects(input: { page: number; pageSize: number }) {
   }
 }
 
+export interface ActionLogsPage {
+  items: AdminActionLogItem[]
+  /** 确定性延续游标（下页传 ?before=createdAt ISO；null=无更多） */
+  nextCursor: string | null
+  /** 过滤条件下的总计数（受 maxCount 上限保护） */
+  total: number
+}
+
+export interface ActionLogsQuery {
+  product?: string
+  action?: string
+  /** 上页返回的 nextCursor（ISO 时间戳，取 createdAt 严格早于此的记录） */
+  before?: string
+  pageSize: number
+}
+
+/** Logs 分页过滤器（product/action 组合；Prisma 参数化，无外部拼接） */
+function logsWhere(query: ActionLogsQuery) {
+  const where: { product?: string; action?: string } = {}
+  if (query.product !== undefined && query.product.length > 0) where.product = query.product
+  if (query.action !== undefined && query.action.length > 0) where.action = query.action
+  return where
+}
+
+export async function listActionLogsPaged(query: ActionLogsQuery): Promise<ActionLogsPage> {
+  const safePageSize = Math.min(Math.max(1, query.pageSize), 100)
+  const where = logsWhere(query)
+  const before =
+    query.before !== undefined && /^\d{4}-\d{2}-\d{2}T/.test(query.before)
+      ? new Date(query.before)
+      : null
+
+  const records = await prisma.adminActionLog.findMany({
+    where:
+      before !== null && !Number.isNaN(before.getTime())
+        ? { ...where, createdAt: { lt: before } }
+        : where,
+    orderBy: { createdAt: 'desc' },
+    take: safePageSize,
+  })
+
+  // 过滤条件下的总计数（保护上限：审计日志理论不超 100k）
+  const total = await prisma.adminActionLog.count({ where })
+
+  const adminIds = [...new Set(records.map((record) => record.adminId))]
+  const admins = await prisma.user.findMany({
+    where: { id: { in: adminIds } },
+    select: { id: true, displayName: true },
+  })
+  const adminNames = new Map(admins.map((admin) => [admin.id, admin.displayName]))
+
+  const items: AdminActionLogItem[] = records.map((record) => ({
+    id: record.id,
+    adminId: record.adminId,
+    adminName: adminNames.get(record.adminId) ?? null,
+    product: record.product,
+    action: record.action,
+    targetType: record.targetType,
+    targetId: record.targetId,
+    detail: record.detail,
+    createdAt: record.createdAt.toISOString(),
+  }))
+
+  const last = records[records.length - 1]
+  const hasMore = records.length === safePageSize && (total > safePageSize)
+  return {
+    items,
+    nextCursor: hasMore && last !== undefined ? last.createdAt.toISOString() : null,
+    total,
+  }
+}
+
 export async function listActionLogs(limit: number): Promise<AdminActionLogItem[]> {
   const records = await prisma.adminActionLog.findMany({
     orderBy: { createdAt: 'desc' },

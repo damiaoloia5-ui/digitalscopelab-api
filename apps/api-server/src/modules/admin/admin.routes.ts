@@ -11,7 +11,7 @@ import {
   getOverview,
   getSystemStatus,
   getUser,
-  listActionLogs,
+  listActionLogsPaged,
   listProjects,
   listUsers,
   setConfig,
@@ -84,9 +84,23 @@ adminRouter.get('/projects', validate({ query: pageQuerySchema }), async (req, r
   }
 })
 
-adminRouter.get('/logs', async (_req, res, next) => {
+const LogsQuerySchema = z.object({
+  product: z.string().trim().max(32).optional(),
+  action: z.string().trim().max(64).optional(),
+  before: z.string().trim().optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).default(50),
+})
+
+adminRouter.get('/logs', async (req, res, next) => {
   try {
-    sendSuccess(res, { items: await listActionLogs(50) })
+    const parsed = LogsQuerySchema.safeParse(req.query)
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'VALIDATION_ERROR', message: 'invalid logs query (product/action/before/pageSize)' },
+      })
+      return
+    }
+    sendSuccess(res, await listActionLogsPaged(parsed.data))
   } catch (error) {
     next(error)
   }
