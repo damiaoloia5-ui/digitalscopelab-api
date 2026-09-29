@@ -1,7 +1,8 @@
-import { Router, type RequestHandler } from 'express'
+import { Router, type Request, type RequestHandler, type Response } from 'express'
 
 import { requireAdmin } from '../../middleware/auth'
-import { proxyIntelligence, isJobKind } from './intelligence.proxy'
+import { sendFailure, sendSuccess } from '../../lib/response'
+import { isJobKind, proxyIntelligence, type ProxyResult } from './intelligence.proxy'
 
 /**
  * Admin Intelligence 运营面（Phase 6.8 P1-1）。
@@ -11,6 +12,27 @@ import { proxyIntelligence, isJobKind } from './intelligence.proxy'
  * 未配置 INTELLIGENCE_BASE_URL / INTELLIGENCE_SERVICE_TOKEN → 503（模块停用，
  * 与 blog/main 未配置数据库时行为一致）。
  */
+
+/**
+ * QA-B3：代理响应统一包进 /api/v1 标准信封（{success,data} / {success,error}）。
+ * 上游 intelligence server 成功体为裸 JSON、失败体为 {error:{code,message}}——
+ * 过去直接透传，admin api-client（解 .data）拿到 undefined → 页面「加载失败」。
+ */
+function sendProxyResult(res: Response, result: ProxyResult): void {
+  if (result.status >= 200 && result.status < 300) {
+    sendSuccess(res, result.body, { status: result.status })
+    return
+  }
+  const upstreamError = (result.body as { error?: { code?: string; message?: string } } | null)
+    ?.error
+  sendFailure(
+    res,
+    (upstreamError?.code ?? 'INTELLIGENCE_UPSTREAM_UNAVAILABLE') as never,
+    upstreamError?.message ?? 'intelligence 上游服务错误',
+    { status: result.status },
+  )
+}
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 function bridgeConfig(): { baseUrl: string; serviceToken: string } | null {
@@ -51,7 +73,7 @@ export function createIntelligenceAdminRouter(
 
   router.get('/overview', async (req, res) => {
     const result = await proxyIntelligence(configOf(req), 'GET', '/overview')
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.get('/articles', async (req, res) => {
@@ -61,7 +83,7 @@ export function createIntelligenceAdminRouter(
       if (typeof value === 'string' && value.length > 0) query[key] = value
     }
     const result = await proxyIntelligence(configOf(req), 'GET', '/articles', query)
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.post('/articles/:id/moderate', async (req, res) => {
@@ -77,12 +99,12 @@ export function createIntelligenceAdminRouter(
       undefined,
       req.body,
     )
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.get('/jobs', async (req, res) => {
     const result = await proxyIntelligence(configOf(req), 'GET', '/jobs')
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.post('/jobs/:kind/trigger', async (req, res) => {
@@ -94,12 +116,12 @@ export function createIntelligenceAdminRouter(
       return
     }
     const result = await proxyIntelligence(configOf(req), 'POST', `/jobs/${kind}/trigger`)
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.get('/briefs', async (req, res) => {
     const result = await proxyIntelligence(configOf(req), 'GET', '/briefs')
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.post('/briefs/generate', async (req, res) => {
@@ -110,7 +132,7 @@ export function createIntelligenceAdminRouter(
       undefined,
       req.body,
     )
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.get('/briefs/:date', async (req, res) => {
@@ -120,7 +142,7 @@ export function createIntelligenceAdminRouter(
       return
     }
     const result = await proxyIntelligence(configOf(req), 'GET', `/briefs/${date}`)
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.patch('/briefs/:date', async (req, res) => {
@@ -136,7 +158,7 @@ export function createIntelligenceAdminRouter(
       undefined,
       req.body,
     )
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.post('/briefs/:date/publish', async (req, res) => {
@@ -146,7 +168,7 @@ export function createIntelligenceAdminRouter(
       return
     }
     const result = await proxyIntelligence(configOf(req), 'POST', `/briefs/${date}/publish`)
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.post('/briefs/:date/unpublish', async (req, res) => {
@@ -156,12 +178,12 @@ export function createIntelligenceAdminRouter(
       return
     }
     const result = await proxyIntelligence(configOf(req), 'POST', `/briefs/${date}/unpublish`)
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   router.get('/insights', async (req, res) => {
     const result = await proxyIntelligence(configOf(req), 'GET', '/insights')
-    res.status(result.status).json(result.body)
+    sendProxyResult(res, result)
   })
 
   return router

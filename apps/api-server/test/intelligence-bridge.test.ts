@@ -109,13 +109,15 @@ describe('代理行为层（直通鉴权 + fetch stub）', () => {
     expect(res.body.error.code).toBe('INTELLIGENCE_NOT_CONFIGURED')
   })
 
-  it('已配置 → 转发并携带 X-Service-Token；响应无 token 痕迹', async () => {
+  it('已配置 → 转发并携带 X-Service-Token；响应无 token 痕迹（QA-B3：标准信封包裹）', async () => {
     vi.stubEnv('INTELLIGENCE_BASE_URL', UPSTREAM_BASE)
     vi.stubEnv('INTELLIGENCE_SERVICE_TOKEN', TOKEN)
     stubUpstreamFetch()
     const res = await request(bridgeApp()).get('/admin/intelligence/overview')
     expect(res.status).toBe(200)
-    expect(res.body.ok).toBe(true)
+    // QA-B3：上游裸体 {ok:true} 必须包进 {success,data} 信封（admin api-client 解 .data）
+    expect(res.body.success).toBe(true)
+    expect(res.body.data.ok).toBe(true)
     expect(upstreamCalls).toHaveLength(1)
     expect(upstreamCalls[0]?.url).toBe(`${UPSTREAM_BASE}/api/v1/admin/intelligence/overview`)
     expect(upstreamCalls[0]?.token).toBe(TOKEN)
