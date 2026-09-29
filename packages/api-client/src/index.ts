@@ -25,6 +25,13 @@ export class ApiClientError extends Error {
 export interface ApiClientConfig {
   /** API 基地址，空串 = 同源 */
   baseUrl?: string
+  /**
+   * 全局错误钩子（B6：401/403 全局拦截器）。
+   * 每次请求失败（ApiClientError）时在抛出前调用；返回 true 表示已全局处理
+   * （调用方可选择静默），返回 false/undefined 照常抛出。
+   * 页内特殊处理优先于全局（钩子返回 false 即可让错误继续冒泡）。
+   */
+  onError?: (error: ApiClientError) => boolean | void
 }
 
 export type ApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -65,12 +72,15 @@ export function createApiClient(config: ApiClientConfig = {}): ApiClient {
 
     const failure = payload as ApiFailure | null
     if (!response.ok || failure?.success === false) {
-      throw new ApiClientError(
+      const error = new ApiClientError(
         failure?.error?.code ?? 'HTTP_ERROR',
         failure?.error?.message ?? `请求失败（HTTP ${response.status}）`,
         response.status,
         failure?.error?.details,
       )
+      // 全局钩子（B6）：401/403 拦截器——返回 true 表示已全局处理（静默）
+      if (config.onError?.(error) !== true) throw error
+      return undefined as unknown as TData
     }
 
     return (payload as ApiSuccess<TData>).data
