@@ -23,7 +23,7 @@ function bridgeConfig(): { baseUrl: string; serviceToken: string } | null {
 
 export function createIntelligenceAdminRouter(
   /** 测试注入点：生产恒为 requireAdmin（会话 + ADMIN 角色） */
-  authMiddleware: RequestHandler = requireAdmin,
+  authMiddleware: RequestHandler = requireAdmin(),
 ): Router {
   const router = Router()
   router.use(authMiddleware)

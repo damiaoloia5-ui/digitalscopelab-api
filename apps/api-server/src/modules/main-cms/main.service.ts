@@ -85,6 +85,39 @@ function parseLocalized(value: string, field: string): LocalizedText {
   return parsed.data
 }
 
+/**
+ * 读路径容错版（QA-B1）：单个行的畸形双语字段不再炸掉整个列表——
+ * 降级为占位 LocalizedText 并记警告（数据修复由管理端 upsert 重写完成）。
+ * 写路径（upsert 输入）仍走 zod 严格校验，不放松。
+ */
+const INVALID_LOCALIZED_FALLBACK: LocalizedText = {
+  zhCN: '（数据格式异常，请重新编辑保存）',
+  enUS: '(malformed data, re-edit to fix)',
+}
+
+function parseLocalizedSafe(value: string, field: string, rowId: string): LocalizedText {
+  try {
+    return parseLocalized(value, field)
+  } catch (error) {
+    logger.warn('main_cms_localized_fallback', {
+      field,
+      rowId,
+      reason: error instanceof ValidationError ? error.message : 'unknown',
+    })
+    return INVALID_LOCALIZED_FALLBACK
+  }
+}
+
+/** 读路径 JSON 列容错（QA-B1 同族）：畸形 tags/links/highlights 降级为 null + 警告 */
+function parseJsonColumnSafe<T>(value: string, field: string, rowId: string): T | null {
+  try {
+    return JSON.parse(value) as T
+  } catch {
+    logger.warn('main_cms_json_fallback', { field, rowId })
+    return null
+  }
+}
+
 export const serviceInputSchema = z.object({
   id: z
     .string()
@@ -196,15 +229,16 @@ export async function listServices() {
   return rows.map((row) => ({
     ...row,
     // name 是品牌名（不本地化，纯字符串）；tags/links 为 JSON 列
-    tagline: parseLocalized(row.tagline, 'tagline'),
-    description: parseLocalized(row.description, 'description'),
-    tags: row.tags === null ? null : (JSON.parse(row.tags) as string[]),
-    links: row.links === null ? null : (JSON.parse(row.links) as ServiceLinks),
+    tagline: parseLocalizedSafe(row.tagline, 'tagline', row.id),
+    description: parseLocalizedSafe(row.description, 'description', row.id),
+    tags: row.tags === null ? null : parseJsonColumnSafe<string[]>(row.tags, 'tags', row.id),
+    links:
+      row.links === null ? null : parseJsonColumnSafe<ServiceLinks>(row.links, 'links', row.id),
     highlights:
       row.highlights === null
         ? null
-        : (JSON.parse(row.highlights) as LocalizedText[]).map((entry, index) =>
-            parseLocalized(JSON.stringify(entry), `highlights[${index}]`),
+        : parseJsonColumnSafe<LocalizedText[]>(row.highlights, 'highlights', row.id)?.map(
+            (entry, index) => parseLocalizedSafe(JSON.stringify(entry), `highlights[${index}]`, row.id),
           ),
   }))
 }
@@ -299,13 +333,13 @@ export async function listTools() {
   return {
     groups: groups.map((row) => ({
       ...row,
-      label: parseLocalized(row.label, 'label'),
-      description: parseLocalized(row.description, 'description'),
+      label: parseLocalizedSafe(row.label, 'label', row.id),
+      description: parseLocalizedSafe(row.description, 'description', row.id),
     })),
     tools: tools.map((row) => ({
       ...row,
       // name 是品牌名（纯字符串）
-      tagline: parseLocalized(row.tagline, 'tagline'),
+      tagline: parseLocalizedSafe(row.tagline, 'tagline', row.id),
     })),
   }
 }
@@ -373,8 +407,8 @@ export async function listUpdates() {
   const rows = await main.mainUpdate.findMany({ orderBy: { date: 'desc' } })
   return rows.map((row) => ({
     ...row,
-    title: parseLocalized(row.title, 'title'),
-    summary: parseLocalized(row.summary, 'summary'),
+    title: parseLocalizedSafe(row.title, 'title', row.id),
+    summary: parseLocalizedSafe(row.summary, 'summary', row.id),
   }))
 }
 

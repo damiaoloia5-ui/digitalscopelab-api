@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/app'
 import { createIntelligenceAdminRouter } from '../src/modules/intelligence/intelligence.routes'
 import { isJobKind } from '../src/modules/intelligence/intelligence.proxy'
-import { resetPlatformDatabase } from './helpers'
+import { prisma } from '../src/lib/prisma'
+import { loginAndGetCookie, resetPlatformDatabase } from './helpers'
 
 /**
  * Phase 6.8 P1-1：Admin Intelligence 运营面（认证代理）契约。
@@ -20,6 +21,18 @@ const TOKEN = 'test-intelligence-service-token'
 const UPSTREAM_BASE = 'http://127.0.0.1:3200'
 
 const realApp = createApp()
+
+/** QA-B2：登入并把该手机号提为 ADMIN（会话真正穿透双层 requireAdmin） */
+async function loginAdminAndGetCookie(phone = '13822220401'): Promise<string> {
+  const cookie = await loginAndGetCookie(realApp, phone)
+  const identity = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'PHONE', identifier: phone } },
+  })
+  if (identity !== null) {
+    await prisma.user.update({ where: { id: identity.userId }, data: { role: 'ADMIN' } })
+  }
+  return cookie
+}
 
 let upstreamCalls: Array<{ url: string; method: string; token: string | undefined }> = []
 let upstreamStatus = 200
@@ -37,8 +50,7 @@ function stubUpstreamFetch(): void {
       return new Response(JSON.stringify(upstreamBody), {
         status: upstreamStatus,
         headers: { 'content-type': 'application/json' },
-      })
-    }),
+      })    }),
   )
 }
 
@@ -68,6 +80,23 @@ describe('鉴权层（真实 requireAdmin，主应用）', () => {
     await resetPlatformDatabase()
     const anonymous = await request(realApp).get('/api/v1/admin/intelligence/overview')
     expect(anonymous.status).toBe(401)
+  })
+
+  it('QA-B2 回归：ADMIN 会话不得悬挂——默认 authMiddleware 必须是 requireAdmin() 调用产物', async () => {
+    await resetPlatformDatabase()
+    // 关键路径：匿名时 401 来自 adminRouter（外层 requireAdmin），带 ADMIN 会话才会
+    // 进入本路由自身的 authMiddleware。历史上这里误把工厂当中间件（缺 ()），
+    // 请求永久悬挂且无任何日志。任何非 2xx 都可接受，唯独不能挂起。
+    vi.stubEnv('INTELLIGENCE_BASE_URL', 'http://127.0.0.1:3299')
+    vi.stubEnv('INTELLIGENCE_SERVICE_TOKEN', 'qa-token')
+    stubUpstreamFetch()
+    const cookie = await loginAdminAndGetCookie()
+    const res = await request(realApp)
+      .get('/api/v1/admin/intelligence/overview')
+      .set('Cookie', cookie)
+      .timeout(3000)
+    expect([200, 401, 403, 502]).toContain(res.status)
+    vi.unstubAllEnvs()
   })
 })
 

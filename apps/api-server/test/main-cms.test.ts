@@ -251,6 +251,70 @@ describe('Main CMS 发布链与快照读取', () => {
   })
 })
 
+describe('Main CMS 读路径容错（QA-B1）', () => {
+  it('畸形 LocalizedText 行（直插 DB）不炸列表：updates/services/tools 降级占位 + 200', async () => {
+    const cookie = await loginAdmin('13822220304')
+
+    // 模拟绕过写校验的坏行（运维直插/历史迁移残留）：title/summary 为纯字符串
+    await main.mainUpdate.create({
+      data: {
+        id: 'qa-bad-update',
+        date: '2026-09-29',
+        type: 'announcement',
+        title: 'plain-string-not-json',
+        summary: 'also-plain',
+      },
+    })
+    await main.mainToolGroup.create({
+      data: { id: 'qa-bad-group', label: 'plain-label', description: 'plain-desc', order: 99 },
+    })
+    await main.mainTool.create({
+      data: {
+        id: 'qa-bad-tool',
+        name: 'QA Bad Tool',
+        groupId: 'qa-bad-group',
+        status: 'ACTIVE',
+        visibility: 'PUBLIC',
+        tagline: 'plain-tagline',
+        order: 99,
+      },
+    })
+
+    const updates = await request(app).get('/api/v1/admin/main/updates').set('Cookie', cookie)
+    expect(updates.status).toBe(200)
+    const badUpdate = (
+      updates.body.data.items as Array<{ id: string; title: { zhCN: string } }>
+    ).find((row) => row.id === 'qa-bad-update')
+    expect(badUpdate).toBeDefined()
+    expect(badUpdate?.title.zhCN).toContain('数据格式异常')
+
+    const tools = await request(app).get('/api/v1/admin/main/tools').set('Cookie', cookie)
+    expect(tools.status).toBe(200)
+    const badTool = (tools.body.data.tools as Array<{ id: string; tagline: { zhCN: string } }>).find(
+      (row) => row.id === 'qa-bad-tool',
+    )
+    expect(badTool?.tagline.zhCN).toContain('数据格式异常')
+
+    const services = await request(app).get('/api/v1/admin/main/services').set('Cookie', cookie)
+    expect(services.status).toBe(200)
+  })
+
+  it('写路径仍严格：非法 LocalizedText 输入 → 400（不因读容错放松）', async () => {
+    const cookie = await loginAdmin('13822220305')
+    const res = await request(app)
+      .put('/api/v1/admin/main/updates')
+      .set('Cookie', cookie)
+      .send({
+        id: 'should-fail',
+        date: '2026-09-29',
+        type: 'announcement',
+        title: { zhCN: '', enUS: 'only en' },
+        summary: { zhCN: '中文', enUS: 'english' },
+      })
+    expect(res.status).toBe(400)
+  })
+})
+
 describe('isEcosystemProductUrl（D-2 域后缀校验器）', () => {
   const PROD = ['digitalscopelab.com']
   const STAGING = ['digitalscopelab.com', 'test.digitalscopelab.com']
