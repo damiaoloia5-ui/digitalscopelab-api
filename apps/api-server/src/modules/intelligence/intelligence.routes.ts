@@ -1,4 +1,4 @@
-import { Router, type RequestHandler, type Response } from 'express'
+import { Router, type Request, type RequestHandler, type Response } from 'express'
 
 import { requireAdmin } from '../../middleware/auth'
 import { sendFailure, sendSuccess } from '../../lib/response'
@@ -35,7 +35,25 @@ function sendProxyResult(res: Response, result: ProxyResult): void {
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
-function bridgeConfig(): { baseUrl: string; serviceToken: string } | null {
+interface IntelligenceBridgeConfig {
+  baseUrl: string
+  serviceToken: string
+}
+
+/**
+ * 桥接配置随请求传递（中间件注入，替代历史上的 req 双重断言）。
+ * Express 官方扩充模式：全局 Request 增加可选 intelConfig 字段。
+ */
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      intelConfig?: IntelligenceBridgeConfig
+    }
+  }
+}
+
+function bridgeConfig(): IntelligenceBridgeConfig | null {
   const baseUrl = process.env.INTELLIGENCE_BASE_URL
   const serviceToken = process.env.INTELLIGENCE_SERVICE_TOKEN
   if (baseUrl === undefined || baseUrl.length === 0) return null
@@ -62,13 +80,15 @@ export function createIntelligenceAdminRouter(
       })
       return
     }
-    ;(req as unknown as { intelConfig: typeof config }).intelConfig = config
+    req.intelConfig = config
     next()
   })
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function configOf(req: any): { baseUrl: string; serviceToken: string } {
-    return (req as { intelConfig: { baseUrl: string; serviceToken: string } }).intelConfig
+  /** 中间件已保证 intelConfig 存在；防御性兜底（理论不可达） */
+  function configOf(req: Request): IntelligenceBridgeConfig {
+    const config = req.intelConfig
+    if (config === undefined) throw new Error('intelConfig 未注入（桥接中间件被跳过）')
+    return config
   }
 
   router.get('/overview', async (req, res) => {
