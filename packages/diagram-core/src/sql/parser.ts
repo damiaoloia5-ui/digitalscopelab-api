@@ -78,6 +78,7 @@ const DUMP_DIRECTIVE_KEYWORDS = new Set([
   'EXPLAIN',
   'GRANT',
   'REVOKE',
+  'GO', // SQL Server 批处理分隔符
 ])
 
 /** 改变结构但 0.13 不支持的语句：warning 级（schema-gap），不冒充成功 */
@@ -152,6 +153,18 @@ export class SqlParser {
       return
     }
 
+    // DROP TABLE [IF EXISTS]：清理性语句，对 ER 结构无影响——静默跳过（info）
+    if (this.peek().upper === 'DROP') {
+      this.parseDropStatement()
+      return
+    }
+
+    // COMMENT ON（PG/Oracle）：真实注释元数据——挂到表/列
+    if (this.peek().upper === 'COMMENT') {
+      this.parseCommentOn()
+      return
+    }
+
     if (this.peek().upper !== 'CREATE') {
       const startToken = this.peek()
       const keyword = startToken.upper || startToken.value || '未知语句'
@@ -165,19 +178,62 @@ export class SqlParser {
             ? 'schema-gap'
             : 'syntax'
       const severity: ParseIssueSeverity = category === 'syntax' ? 'fatal' : 'info'
-      throw new ParseError(
-        startToken,
-        `已跳过不支持的语句（${keyword}…），仅支持 CREATE TABLE / ALTER TABLE ADD`,
-        {
-          severity: category === 'schema-gap' ? 'warning' : severity,
-          category,
-          messageKey: 'sql.issueSkippedStatement',
-          params: { keyword },
-        },
-      )
+      this.skipNonStructuralStatement()
+      this.issues.push({
+        message: `已跳过不支持的语句（${keyword}…），仅支持 CREATE TABLE / ALTER TABLE ADD`,
+        messageKey: 'sql.issueSkippedStatement',
+        params: { keyword },
+        line: startToken.line,
+        column: startToken.column,
+        severity: category === 'schema-gap' ? 'warning' : severity,
+        category,
+      })
+      return
     }
 
     const startToken = this.next() // CREATE
+
+    // CREATE [OR REPLACE] [TEMPORARY|TEMP|GLOBAL|LOCAL|CACHED|MEMORY] ...
+    for (;;) {
+      const upper = this.peek().upper
+      if (upper === 'OR') {
+        this.next()
+        this.expectIdent('REPLACE')
+        continue
+      }
+      if (
+        upper === 'TEMPORARY' ||
+        upper === 'TEMP' ||
+        upper === 'GLOBAL' ||
+        upper === 'LOCAL' ||
+        upper === 'CACHED' ||
+        upper === 'MEMORY'
+      ) {
+        this.next()
+        continue
+      }
+      break
+    }
+
+    // CREATE [UNIQUE|FULLTEXT|SPATIAL] INDEX name ON table (cols) —— 挂到既有表
+    if (this.isIndexCreate()) {
+      this.parseCreateIndex(startToken)
+      return
+    }
+
+    // CREATE DATABASE/SCHEMA —— 环境语句，info 跳过
+    if (this.peek().upper === 'DATABASE' || this.peek().upper === 'SCHEMA') {
+      this.skipStatementAsInfo(startToken, 'CREATE DATABASE')
+      return
+    }
+
+    // CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT/VIEW —— 例程/视图：warning 跳过，
+    // 例程体跳到 END 后的分号（体内分号不再引发级联错误）
+    if (this.isRoutineCreate()) {
+      this.parseRoutineCreate(startToken)
+      return
+    }
+
     if (this.peek().upper !== 'TABLE') {
       throw new ParseError(
         this.peek(),
@@ -274,6 +330,293 @@ export class SqlParser {
     this.statementsByName.set(statement.table, statement)
   }
 
+  /* ---------------- 方言兼容语句（SQL-COMPAT） ---------------- */
+
+  /** DROP TABLE/DATABASE [IF EXISTS]：清理性语句，对 ER 无影响 → info 跳过 */
+  private parseDropStatement(): void {
+    const startToken = this.next() // DROP
+    const objectType = this.peek().upper
+    if (objectType === 'TABLE' || objectType === 'DATABASE' || objectType === 'SCHEMA') {
+      this.next()
+    }
+    if (this.peek().upper === 'IF') {
+      this.next()
+      this.expectIdent('EXISTS')
+    }
+    this.recoverToStatementEnd()
+    this.issues.push({
+      message: `已跳过清理语句（DROP ${objectType}…），不影响实体提取`,
+      messageKey: 'sql.issueDropSkipped',
+      params: { keyword: objectType },
+      line: startToken.line,
+      column: startToken.column,
+      severity: 'info',
+      category: 'dump-directive',
+    })
+  }
+
+  /** COMMENT ON TABLE t IS '…' / COMMENT ON COLUMN t.c IS '…'（PG/Oracle）→ 挂注释 */
+  private parseCommentOn(): void {
+    const startToken = this.next() // COMMENT
+    const bail = (message: string): void => {
+      this.recoverToStatementEnd()
+      this.issues.push({
+        message,
+        messageKey: 'sql.issueCommentOn',
+        line: startToken.line,
+        column: startToken.column,
+        severity: 'info',
+        category: 'dump-directive',
+      })
+    }
+    if (this.peek().upper !== 'ON') {
+      bail('COMMENT ON 语法不完整，已跳过')
+      return
+    }
+    this.next()
+    const isTable = this.peek().upper === 'TABLE'
+    const isColumn = this.peek().upper === 'COLUMN'
+    if (!isTable && !isColumn) {
+      bail('仅支持 COMMENT ON TABLE / COLUMN，已跳过')
+      return
+    }
+    this.next()
+    const qualified = this.readQualifiedName()
+    if (qualified === null || this.peek().upper !== 'IS') {
+      bail('COMMENT ON 语法不完整，已跳过')
+      return
+    }
+    this.next()
+    const text = this.peek()
+    if (text.type !== 'string') {
+      bail('COMMENT ON 注释应为字符串，已跳过')
+      return
+    }
+    this.next()
+    this.recoverToStatementEnd()
+    if (isTable) {
+      const table = qualified.split('.').pop() ?? qualified
+      const statement = this.statementsByName.get(table)
+      if (statement !== undefined) statement.comment ??= unescapeString(text.value)
+      return
+    }
+    const parts = qualified.split('.')
+    const column = parts.pop() ?? ''
+    const table = parts.pop() ?? ''
+    const target = this.statementsByName.get(table)?.columns.find((item) => item.name === column)
+    if (target !== undefined) target.comment ??= unescapeString(text.value)
+  }
+
+  /** CREATE [UNIQUE|FULLTEXT|SPATIAL] INDEX 判定（lookahead，不消费） */
+  private isIndexCreate(): boolean {
+    const upper = this.peek().upper
+    if (upper === 'INDEX') return true
+    if (upper === 'UNIQUE' || upper === 'FULLTEXT' || upper === 'SPATIAL') {
+      return this.tokens[this.pos + 1]?.upper === 'INDEX'
+    }
+    return false
+  }
+
+  /** CREATE [UNIQUE] INDEX name ON table (cols) → 挂到既有表 */
+  private parseCreateIndex(startToken: Token): void {
+    const unique = this.peek().upper === 'UNIQUE'
+    if (unique || this.peek().upper === 'FULLTEXT' || this.peek().upper === 'SPATIAL') this.next()
+    this.next() // INDEX
+    const indexName = this.peek().type === 'ident' ? this.next().value : undefined
+    if (this.peek().upper !== 'ON') {
+      this.recoverToStatementEnd()
+      this.issues.push({
+        message: 'CREATE INDEX 缺少 ON 子句，已跳过',
+        messageKey: 'sql.issueCreateIndex',
+        line: startToken.line,
+        column: startToken.column,
+        severity: 'warning',
+        category: 'schema-gap',
+      })
+      return
+    }
+    this.next() // ON
+    const qualified = this.readQualifiedName()
+    if (qualified === null) {
+      this.recoverToStatementEnd()
+      return
+    }
+    const columns = this.isPunct('(') ? this.readColumnList() : []
+    this.skipIndexOptions()
+    this.recoverToStatementEnd()
+    const table = qualified.split('.').pop() ?? qualified
+    const statement = this.statementsByName.get(table)
+    if (statement === undefined) {
+      this.issues.push({
+        message: `CREATE INDEX 指向未定义的表 ${table}，已跳过`,
+        messageKey: 'sql.issueCreateIndexNoTable',
+        params: { table },
+        line: startToken.line,
+        column: startToken.column,
+        severity: 'warning',
+        category: 'schema-gap',
+      })
+      return
+    }
+    statement.constraints.push({ kind: unique ? 'unique' : 'index', name: indexName, columns })
+  }
+
+  /** 例程/视图判定（含 DEFINER= 前缀，lookahead 不消费） */
+  private isRoutineCreate(): boolean {
+    let look = this.pos
+    let token: Token | undefined = this.tokens[look]
+    if (token?.upper === 'DEFINER') {
+      look += 1
+      if (this.tokens[look]?.value === '=') {
+        look += 1
+        const ROUTINE_HEADS = ['PROCEDURE', 'FUNCTION', 'TRIGGER', 'EVENT', 'VIEW']
+        for (;;) {
+          const current: Token | undefined = this.tokens[look]
+          if (current === undefined || current.type === 'eof') break
+          if (ROUTINE_HEADS.includes(current.upper)) break
+          look += 1
+        }
+      }
+      token = this.tokens[look]
+    }
+    if (token?.upper === 'AGGREGATE') token = this.tokens[look + 1]
+    const upper = token?.upper ?? ''
+    return (
+      upper === 'PROCEDURE' ||
+      upper === 'FUNCTION' ||
+      upper === 'TRIGGER' ||
+      upper === 'EVENT' ||
+      upper === 'VIEW'
+    )
+  }
+
+  /** 例程/视图跳过：例程体（BEGIN…END 内含分号）跳到 END，不引发级联错误 */
+  private parseRoutineCreate(startToken: Token): void {
+    let kind = '视图'
+    if (this.peek().upper === 'DEFINER') {
+      this.next()
+      if (this.isPunct('=')) this.next()
+      const ROUTINE_HEADS = ['PROCEDURE', 'FUNCTION', 'TRIGGER', 'EVENT', 'VIEW']
+      for (;;) {
+        const current = this.peek()
+        if (current.type === 'eof') break
+        if (current.type === 'ident' && ROUTINE_HEADS.includes(current.upper)) break
+        this.next()
+      }
+    }
+    if (this.peek().upper === 'AGGREGATE') this.next()
+    const upper = this.peek().upper
+    if (upper === 'PROCEDURE' || upper === 'FUNCTION' || upper === 'TRIGGER' || upper === 'EVENT') {
+      kind = '存储例程'
+      this.next()
+      this.recoverToRoutineEnd()
+    } else {
+      this.recoverToStatementEnd()
+    }
+    this.issues.push({
+      message: `已跳过${kind}定义（对 ER 实体提取无影响）`,
+      messageKey: 'sql.issueRoutineSkipped',
+      params: { kind },
+      line: startToken.line,
+      column: startToken.column,
+      severity: 'info',
+      category: 'dump-directive',
+    })
+  }
+
+  /** 例程体恢复：匹配块关键字与 END，容忍体内分号与 DELIMITER ;; 结尾 */
+  private recoverToRoutineEnd(): void {
+    let depth = 0
+    while (this.peek().type !== 'eof') {
+      const token = this.next()
+      if (token.type !== 'ident') continue
+      if (
+        token.upper === 'BEGIN' ||
+        token.upper === 'CASE' ||
+        token.upper === 'IF' ||
+        token.upper === 'LOOP' ||
+        token.upper === 'REPEAT' ||
+        token.upper === 'WHILE'
+      ) {
+        depth += 1
+      } else if (token.upper === 'END') {
+        depth -= 1
+        if (depth <= 0) {
+          if (this.isPunct(';')) {
+            this.next()
+            if (this.isPunct(';')) this.next()
+          }
+          return
+        }
+      }
+    }
+  }
+
+  /** 语句起始关键字（保守跳过的停点——无分号语句如 GO 不吞下一条） */
+  private static readonly STATEMENT_STARTERS = new Set([
+    'CREATE',
+    'ALTER',
+    'DROP',
+    'COMMENT',
+    'INSERT',
+    'UPDATE',
+    'DELETE',
+    'REPLACE',
+    'MERGE',
+    'TRUNCATE',
+    'SET',
+    'LOCK',
+    'UNLOCK',
+    'USE',
+    'GRANT',
+    'REVOKE',
+    'CALL',
+    'SHOW',
+    'DESCRIBE',
+    'DESC',
+    'EXPLAIN',
+    'BEGIN',
+    'COMMIT',
+    'ROLLBACK',
+    'START',
+    'DELIMITER',
+    'GO',
+    'ANALYZE',
+    'OPTIMIZE',
+    'FLUSH',
+    'RESET',
+    'PURGE',
+  ])
+
+  /** 非结构语句保守跳过：消费到 ';'（含）或下一语句起始关键字（不含） */
+  private skipNonStructuralStatement(): void {
+    // 先消费语句首 token（保证至少前进）
+    if (this.peek().type !== 'eof') this.next()
+    while (this.peek().type !== 'eof') {
+      if (this.isPunct(';')) {
+        this.next()
+        return
+      }
+      const next = this.peek()
+      if (next.type === 'ident' && SqlParser.STATEMENT_STARTERS.has(next.upper)) return
+      this.next()
+    }
+  }
+
+  /** 环境性语句整体跳过（info） */
+  private skipStatementAsInfo(startToken: Token, what: string): void {
+    this.recoverToStatementEnd()
+    this.issues.push({
+      message: `已跳过${what}语句（对 ER 实体提取无影响）`,
+      messageKey: 'sql.issueSkippedStatement',
+      params: { keyword: what },
+      line: startToken.line,
+      column: startToken.column,
+      severity: 'info',
+      category: 'dump-directive',
+    })
+  }
+
   /**
    * ALTER TABLE ... ADD（product-driven 子集）：
    * ADD PRIMARY KEY / ADD UNIQUE [KEY] / ADD [CONSTRAINT x] FOREIGN KEY ... REFERENCES ...
@@ -298,6 +641,57 @@ export class SqlParser {
       })
     }
 
+    // ALTER TABLE ... DROP：清理性（列/索引/约束移除按现状基线不回放）→ info 跳过
+    if (this.peek().upper === 'DROP') {
+      this.recoverToStatementEnd()
+      this.issues.push({
+        message: `已跳过 ALTER TABLE ${table} DROP 子句（不影响既有实体提取）`,
+        messageKey: 'sql.issueAlterDropSkipped',
+        params: { table },
+        line: startToken.line,
+        column: startToken.column,
+        severity: 'info',
+        category: 'dump-directive',
+      })
+      return
+    }
+
+    // ALTER TABLE ... MODIFY/COLUMN 修改（PG: ALTER COLUMN x TYPE ...；MySQL: MODIFY [COLUMN] coldef）
+    if (this.peek().upper === 'MODIFY' || this.peek().upper === 'ALTER') {
+      this.next() // MODIFY / ALTER
+      if (this.peek().upper === 'COLUMN') this.next()
+      const name = this.readIdentifier('列名')
+      // PG 形态：ALTER COLUMN x TYPE varchar(50) / SET NOT NULL / SET DEFAULT ...
+      if (this.peek().upper === 'TYPE') this.next()
+      if (this.peek().upper === 'SET' || this.peek().upper === 'DROP') {
+        this.recoverToStatementEnd()
+        this.applyModifyColumn(statement, name, null)
+        return
+      }
+      const updated = this.parseColumnDefinitionFromName(name)
+      this.recoverToStatementEnd()
+      this.applyModifyColumn(statement, name, updated)
+      return
+    }
+
+    // ALTER TABLE ... CHANGE [COLUMN] old new <coldef>（MySQL 重命名）
+    if (this.peek().upper === 'CHANGE') {
+      this.next()
+      if (this.peek().upper === 'COLUMN') this.next()
+      const oldName = this.readIdentifier('原列名')
+      const newName = this.readIdentifier('新列名')
+      const updated = this.parseColumnDefinitionFromName(newName)
+      this.recoverToStatementEnd()
+      const index = statement.columns.findIndex((item) => item.name === oldName)
+      if (index >= 0) {
+        updated.comment ??= statement.columns[index]?.comment
+        statement.columns[index] = updated
+      } else {
+        statement.columns.push(updated)
+      }
+      return
+    }
+
     if (this.peek().upper !== 'ADD') {
       const unsupported = this.peek().upper
       this.recoverToStatementEnd()
@@ -313,6 +707,42 @@ export class SqlParser {
       return
     }
     this.next() // ADD
+
+    // ADD CONSTRAINT <name> DEFAULT <value> FOR <col> [WITH VALUES]（SQL Server 默认约束）→ 跳过
+    {
+      const save = this.pos
+      let defaultName: string | undefined
+      if (this.peek().upper === 'CONSTRAINT') {
+        this.next()
+        if (this.peek().type === 'ident' && !CONSTRAINT_STARTERS.has(this.peek().upper)) {
+          defaultName = this.next().value
+        }
+      }
+      if (this.peek().upper === 'DEFAULT') {
+        this.next()
+        this.parseDefaultValue()
+        if (this.peek().upper === 'FOR') {
+          this.next()
+          this.next() // 列名
+          if (this.peek().upper === 'WITH') {
+            this.next()
+            if (this.peek().upper === 'VALUES') this.next()
+          }
+          this.recoverToStatementEnd()
+          this.issues.push({
+            message: `已跳过默认值约束${defaultName ? `（${defaultName}）` : ''}（列默认值以列定义为准）`,
+            messageKey: 'sql.issueDefaultConstraintSkipped',
+            params: defaultName ? { name: defaultName } : undefined,
+            line: startToken.line,
+            column: startToken.column,
+            severity: 'info',
+            category: 'dump-directive',
+          })
+          return
+        }
+      }
+      this.pos = save // 回退：不是 DEFAULT 约束，走正常 ADD 流程
+    }
 
     // ADD CONSTRAINT <name> ...
     let explicitName: string | undefined
@@ -393,6 +823,37 @@ export class SqlParser {
     statement.columns.push(this.parseColumnDefinition())
   }
 
+  /** 以给定列名起头解析完整列定义（MODIFY/CHANGE 复用） */
+  private parseColumnDefinitionFromName(name: string): ColumnDefinitionAst {
+    const type = this.parseColumnType()
+    const column: ColumnDefinitionAst = {
+      name,
+      type,
+      nullable: true,
+      autoIncrement: false,
+      primaryKey: false,
+      unique: false,
+      span: { startLine: 0, startColumn: 0, endLine: 0, endColumn: 0 },
+    }
+    // 复用主循环：临时把当前 token 流当作列选项序列
+    return this.continueColumnOptions(column)
+  }
+
+  /** MODIFY 应用：更新类型/可空性等，保留未变更字段（如注释/PK） */
+  private applyModifyColumn(
+    statement: CreateTableStatementAst,
+    name: string,
+    updated: ColumnDefinitionAst | null,
+  ): void {
+    const target = statement.columns.find((item) => item.name === name)
+    if (target === undefined) return
+    if (updated === null) return
+    target.type = updated.type
+    target.nullable = updated.nullable
+    target.defaultValue = updated.defaultValue ?? target.defaultValue
+    target.comment = updated.comment ?? target.comment
+  }
+
   /* ---------------- 列定义 ---------------- */
 
   private looksLikeConstraint(): boolean {
@@ -416,17 +877,30 @@ export class SqlParser {
       span: { startLine: start.line, startColumn: start.column, endLine: 0, endColumn: 0 },
     }
 
-    // 列选项循环
+    return this.continueColumnOptions(column)
+  }
+
+  /** 列选项循环（parseColumnDefinition / parseColumnDefinitionFromName 共用） */
+  private continueColumnOptions(column: ColumnDefinitionAst): ColumnDefinitionAst {
     for (;;) {
       const token = this.peek()
 
-      if (this.isPunct(',') || this.isPunct(')')) break
+      if (this.isPunct(',') || this.isPunct(')') || this.isPunct(';')) break
       if (token.type === 'eof') break
 
       if (token.type === 'ident') {
         switch (token.upper) {
           case 'NOT': {
             this.next()
+            if (this.peek().upper === 'FOR') {
+              this.next()
+              if (this.peek().upper === 'REPLICATION') this.next()
+              continue
+            }
+            if (this.peek().upper === 'ENFORCED') {
+              this.next()
+              continue
+            }
             this.expectIdent('NULL')
             column.nullable = false
             continue
@@ -533,6 +1007,56 @@ export class SqlParser {
             this.next()
             continue
           }
+          case 'AUTOINCREMENT': {
+            // SQLite：PRIMARY KEY AUTOINCREMENT
+            this.next()
+            column.autoIncrement = true
+            continue
+          }
+          case 'INVISIBLE':
+          case 'VISIBLE':
+          case 'ENFORCED':
+          case 'ROWGUIDCOL':
+          case 'SPARSE': {
+            this.next()
+            continue
+          }
+          case 'IDENTITY': {
+            // SQL Server：IDENTITY(1,1)
+            this.next()
+            if (this.isPunct('(')) {
+              this.next()
+              this.readUnsignedInteger('IDENTITY 种子')
+              if (this.isPunct(',')) {
+                this.next()
+                this.readUnsignedInteger('IDENTITY 增量')
+              }
+              this.expectPunct(')')
+            }
+            column.autoIncrement = true
+            continue
+          }
+          case 'FOR': {
+            // NOT FOR REPLICATION 的后半（NOT 分支已消费 NOT）
+            this.next()
+            if (this.peek().upper === 'REPLICATION') this.next()
+            continue
+          }
+          case 'WITH': {
+            // WITH VALUES（ALTER 默认约束尾缀）/ WITH FILLFACTOR=..
+            this.next()
+            if (this.peek().upper === 'VALUES') {
+              this.next()
+              continue
+            }
+            // WITH (opt=..) 或 WITH opt=..
+            if (this.isPunct('(')) {
+              this.skipParenthesized()
+              continue
+            }
+            this.skipIndexOptions()
+            continue
+          }
           default: {
             throw new ParseError(token, `无法识别的列选项「${token.value}」`, {
               severity: 'warning',
@@ -606,6 +1130,10 @@ export class SqlParser {
         }
         type.values = values
         this.expectPunct(')')
+      } else if (this.peek().type === 'ident' && this.peek().upper === 'MAX') {
+        // SQL Server：NVARCHAR(MAX) / VARCHAR(MAX)——MAX 非数字长度
+        this.next()
+        this.expectPunct(')')
       } else {
         const length = this.readUnsignedInteger('类型长度')
         type.length = length
@@ -673,8 +1201,25 @@ export class SqlParser {
         this.skipOptionalParens()
         return { kind: 'expression', value: token.upper }
       }
-      // 其他裸标识（如 DEFAULT b'0' 之外的关键字值）按表达式处理
+      // 先消费该标识符，再看后随括号/字符串
       this.next()
+      // NOW()/CURDATE()/uuid() 等函数默认值：消费括号并按表达式记录
+      if (this.isPunct('(')) {
+        this.next()
+        if (!this.isPunct(')')) {
+          // 函数参数兜底（CURRENT_TIMESTAMP(6) 已在上面专门处理）
+          this.skipParenthesizedFromInside()
+        } else {
+          this.next()
+        }
+        return { kind: 'expression', value: token.upper }
+      }
+      // 位串默认 b'0'/B'1'：ident b + 紧随字符串
+      if ((token.value === 'b' || token.value === 'B') && this.peek().type === 'string') {
+        const bits = this.next()
+        return { kind: 'literal', value: `b'${bits.value}'` }
+      }
+      // 其他裸标识按字面值处理
       return { kind: 'literal', value: token.value }
     }
     if (this.isPunct('(')) {
@@ -776,6 +1321,12 @@ export class SqlParser {
     if (keyword === 'CHECK' || keyword === 'EXCLUDE') {
       this.next()
       this.skipParenthesized()
+      if (this.peek().upper === 'NOT') {
+        this.next()
+        if (this.peek().upper === 'ENFORCED') this.next()
+      } else if (this.peek().upper === 'ENFORCED') {
+        this.next()
+      }
       return null
     }
 
@@ -901,6 +1452,22 @@ export class SqlParser {
         this.next()
         continue
       }
+      // SQL Server：NONCLUSTERED/CLUSTERED、INCLUDE (cols)、WITH (opts)
+      if (next.type === 'ident' && (next.upper === 'NONCLUSTERED' || next.upper === 'CLUSTERED')) {
+        this.next()
+        continue
+      }
+      if (next.type === 'ident' && next.upper === 'INCLUDE') {
+        this.next()
+        if (this.isPunct('(')) this.skipParenthesized()
+        continue
+      }
+      if (next.type === 'ident' && next.upper === 'WITH') {
+        this.next()
+        if (this.isPunct('(')) this.skipParenthesized()
+        continue
+      }
+      // PG：USING btree (col opclass...) 的 opclass 已由 readColumnList 覆盖
       break
     }
   }
@@ -1049,6 +1616,17 @@ export class SqlParser {
     }
     this.next()
     return Number(token.value)
+  }
+
+  /** 已消费一个 '(' 后跳到匹配 ')'（用于默认值函数兜底） */
+  private skipParenthesizedFromInside(): void {
+    let depth = 1
+    while (depth > 0) {
+      const token = this.next()
+      if (token.type === 'eof') throw new ParseError(token, '括号未闭合')
+      if (token.type === 'punct' && token.value === '(') depth += 1
+      if (token.type === 'punct' && token.value === ')') depth -= 1
+    }
   }
 
   private skipParenthesized(): void {

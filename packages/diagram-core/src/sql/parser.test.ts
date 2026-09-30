@@ -393,19 +393,18 @@ describe('parseSql 问题分类（SQL-MESSAGE-UX-01）', () => {
     ).toBe(true)
   })
 
-  it('schema-gap：ALTER MODIFY 与 CREATE VIEW → warning（不冒充成功）', () => {
+  it('SQL-COMPAT：ALTER MODIFY 现已支持；CREATE VIEW 走例程 info 跳过', () => {
     const result = parseSql(`
       CREATE TABLE a (id INT);
       ALTER TABLE a MODIFY COLUMN id BIGINT;
       CREATE VIEW v_a AS SELECT id FROM a;
     `)
-    const gaps = result.issues.filter((issue) => issue.category === 'schema-gap')
-    expect(gaps.length).toBeGreaterThanOrEqual(2)
-    for (const issue of gaps) {
-      expect(issue.severity).toBe('warning')
-    }
-    expect(gaps.some((issue) => issue.messageKey === 'sql.issueAlterUnsupported')).toBe(true)
-    expect(gaps.some((issue) => issue.messageKey === 'sql.issueCreateNonTable')).toBe(true)
+    // MODIFY 已落地：列类型被更新为 BIGINT
+    const column = result.statements[0]?.columns.find((item) => item.name === 'id')
+    expect(column?.type.name).toBe('BIGINT')
+    // CREATE VIEW → dump-directive info（对 ER 无影响），不再是 schema-gap warning
+    const routine = result.issues.find((issue) => issue.messageKey === 'sql.issueRoutineSkipped')
+    expect(routine?.severity).toBe('info')
   })
 
   it('重复定义 → warning / compatibility（含 messageKey 与参数）', () => {

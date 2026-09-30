@@ -60,10 +60,21 @@ export class Tokenizer {
       if (this.skipWhitespaceAndComments(char)) continue
 
       if (char === '`') {
-        this.tokens.push(this.readQuotedIdent())
+        this.tokens.push(this.readQuotedIdent('`'))
         continue
       }
-      if (char === "'" || char === '"') {
+      // 标准 SQL 双引号标识符（PostgreSQL / SQLite / H2 / Oracle）；
+      // DDL 语境中 "name" 是标识符而非字符串——兼容跨方言建库脚本的关键
+      if (char === '"') {
+        this.tokens.push(this.readQuotedIdent('"'))
+        continue
+      }
+      // SQL Server [方括号] 标识符（[ ] 转义 ]]
+      if (char === '[') {
+        this.tokens.push(this.readQuotedIdent(']'))
+        continue
+      }
+      if (char === "'") {
         this.tokens.push(this.readString(char))
         continue
       }
@@ -130,16 +141,17 @@ export class Tokenizer {
     }
   }
 
-  private readQuotedIdent(): Token {
+  /** 引号标识符：`` `x` `` / "x" / [x]（闭括号重复 = 转义字符本身） */
+  private readQuotedIdent(close: string): Token {
     const startLine = this.line
     const startColumn = this.column
-    this.advance() // 开头反引号
+    this.advance() // 开引号
     let value = ''
     while (this.pos < this.source.length) {
       const char = this.source[this.pos] as string
-      if (char === '`') {
-        if (this.source[this.pos + 1] === '`') {
-          value += '`'
+      if (char === close) {
+        if (this.source[this.pos + 1] === close) {
+          value += close
           this.advance()
           this.advance()
           continue
