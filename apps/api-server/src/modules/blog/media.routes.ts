@@ -28,7 +28,12 @@ mediaPublicRouter.get('/:key', async (req, res, next) => {
     const contentType = mediaContentTypeFor(key)
     if (contentType === null) throw new NotFoundError('媒体不存在')
 
-    const filePath = path.join(getMediaDir(), key)
+    // 纵深防御（LAUNCH B5 处置）：key 已被上方白名单正则锁定（32 位 hex +
+    // 扩展名，无任何路径分隔符），此处再显式校验解析结果仍在媒体根目录内——
+    // 即便未来放宽 key 规则也不会越出受限目录（CWE-22 双保险）
+    const mediaRoot = path.resolve(getMediaDir())
+    const filePath = path.resolve(mediaRoot, key)
+    if (!filePath.startsWith(mediaRoot + path.sep)) throw new NotFoundError('媒体不存在')
     const info = await stat(filePath).catch(() => null)
     if (info === null || !info.isFile()) throw new NotFoundError('媒体不存在')
 
