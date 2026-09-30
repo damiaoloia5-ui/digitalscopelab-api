@@ -180,7 +180,7 @@ describe('双语译稿', () => {
     expect(res.status).toBe(409)
   })
 
-  it('同 slug 双 locale 直接建稿不再互斥；译稿可独立编辑并发布', async () => {
+  it('同 slug 双 locale 直接建稿不再互斥；zh 发布自动同步译稿并走完整发布链路', async () => {
     const cookie = await loginAdmin('13822221001')
 
     // 旧全局 slug 唯一已放宽为 (locale, slug)：同 slug 的 zh / en 各自可建
@@ -188,21 +188,34 @@ describe('双语译稿', () => {
     const enPost = await createPost(cookie, { slug: 'paired-slug', locale: 'en-US' })
     expect(zhPost.id).not.toBe(enPost.id)
 
-    // 译稿走正常编辑 + 发布链路
+    // BLOG-TRANSLATION 同步（人工查验 #7）：中文发布即自动开出英文译稿草稿
     const source = await createPost(cookie, { slug: 'lifecycle', locale: 'zh-CN', content: '正文' })
-    await request(app).post(`/api/v1/admin/blog/posts/${source.id}/publish`).set('Cookie', cookie)
+    const publishedZh = await request(app)
+      .post(`/api/v1/admin/blog/posts/${source.id}/publish`)
+      .set('Cookie', cookie)
+    expect(publishedZh.status).toBe(200)
 
-    const translated = await request(app)
+    // 自动译稿已存在：同 slug、en-US、DRAFT、与源同组
+    const autoDraftRow = await blog.post.findFirst({
+      where: { slug: 'lifecycle', locale: 'en-US' },
+    })
+    expect(autoDraftRow).not.toBeNull()
+    expect(autoDraftRow?.status).toBe('DRAFT')
+    expect(autoDraftRow?.translationGroupId).not.toBeNull()
+    const draft = {
+      id: autoDraftRow?.id as string,
+      updatedAt: (autoDraftRow?.updatedAt as Date).toISOString(),
+      translationGroupId: autoDraftRow?.translationGroupId as string | null,
+    }
+
+    // 自动同步后再手动创建 → 409（同一译文语言只允许一份）
+    const manualAfterAuto = await request(app)
       .post(`/api/v1/admin/blog/posts/${source.id}/translations`)
       .set('Cookie', cookie)
       .send({ targetLocale: 'en-US' })
-    expect(translated.status).toBe(200)
-    const draft = translated.body.data as {
-      id: string
-      updatedAt: string
-      translationGroupId: string | null
-    }
+    expect(manualAfterAuto.status).toBe(409)
 
+    // 译稿走正常编辑（人工翻译）+ 发布链路
     const edited = await request(app)
       .patch(`/api/v1/admin/blog/posts/${draft.id}`)
       .set('Cookie', cookie)

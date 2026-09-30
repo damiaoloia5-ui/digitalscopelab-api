@@ -624,6 +624,14 @@ export async function publishBlogPost(adminId: string, id: string): Promise<Blog
     data: { status: 'PUBLISHED', publishedAt },
   })
 
+  // BLOG-TRANSLATION 同步（人工查验 #7）：中文发布即自动开出英文译稿草稿
+  // （原文拷贝 + 元数据，供人工翻译改写；绝不机器翻译发布）。已有译稿/
+  // slug 冲突等预期冲突静默跳过，任何失败都不阻断发布本身。
+  let autoTranslationId: string | null = null
+  if (post.locale === 'zh-CN') {
+    autoTranslationId = await ensureTranslationDraftQuiet(adminId, id, 'en-US')
+  }
+
   const webhook = await triggerBlogRebuild({
     postId: id,
     slug: post.slug,
@@ -636,9 +644,23 @@ export async function publishBlogPost(adminId: string, id: string): Promise<Blog
     action: 'blog.post.publish',
     targetType: 'blog.post',
     targetId: id,
-    detail: { slug: post.slug, webhook },
+    detail: { slug: post.slug, webhook, autoTranslationId },
   })
   return { ...(await getBlogPost(id)), webhook }
+}
+
+/** 发布链路内的译稿保障：预期冲突（已存在/同语言/slug 占用）返回 null 不抛错 */
+async function ensureTranslationDraftQuiet(
+  adminId: string,
+  sourceId: string,
+  targetLocale: 'en-US' | 'zh-CN',
+): Promise<string | null> {
+  try {
+    const draft = await createBlogPostTranslation(adminId, sourceId, targetLocale)
+    return draft.id
+  } catch {
+    return null
+  }
 }
 
 /** Blog 管线渲染结果（Phase 8F 契约，与 blog 仓预览端点一致） */

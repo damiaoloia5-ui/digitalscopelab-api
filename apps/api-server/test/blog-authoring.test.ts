@@ -142,7 +142,9 @@ describe('Dashboard 聚合', () => {
     expect(data.recentPublished.some((item) => item.id === publishedPost.id)).toBe(true)
     expect(data.recentPublished[0]?.publishedAt).not.toBeNull()
 
-    // 系列进度：已发布 [1]、写作中 [3] → nextSequentialOrder=4（max+1）、缺失 [2]
+    // 系列进度：已发布 [1]、写作中 [1 的自动译稿, 3] → next=4（max+1）、缺失 [2]。
+    // BLOG-TRANSLATION 同步（人工查验 #7）：zh 发布自动开出 en-US 译稿草稿，
+    // 其系列归属（order 1）随原文复制——占用即待办（翻译第一篇），语义正确。
     const series = data.seriesProgress.find((item) => item.slug === 'server-series')
     expect(series).toBeDefined()
     expect(series?.total).toBe(5)
@@ -150,19 +152,28 @@ describe('Dashboard 聚合', () => {
     expect(series?.publishedOrders).toEqual([1])
     expect(series?.nextSequentialOrder).toBe(4)
     expect(series?.missingOrders).toEqual([2])
-    expect(series?.writingOrders).toEqual([{ order: 3, title: '第三篇：调优', id: draftPost.id }])
+    expect(
+      series?.writingOrders.map(({ order, title }: { order: number; title: string }) => ({
+        order,
+        title,
+      })),
+    ).toEqual([
+      { order: 1, title: '第一篇：安装' },
+      { order: 3, title: '第三篇：调优' },
+    ])
 
-    // 草稿健康度：3 个 DRAFT，1 个 stale，2 个缺 SEO
-    expect(data.draftHealth.unpublished).toBe(3)
+    // 草稿健康度：4 个 DRAFT（含自动译稿），1 个 stale（译稿为新建不陈旧），3 个缺 SEO
+    expect(data.draftHealth.unpublished).toBe(4)
     expect(data.draftHealth.stale).toBe(1)
-    expect(data.draftHealth.missingSeo).toBe(2)
+    expect(data.draftHealth.missingSeo).toBe(3)
 
-    // weeklyStats：本周新建 4 篇、发布 1 篇；stalePost 的 updatedAt 已回拨 16 天，
-    // 字数只计本周更新的 3 篇（approximateWordCount：CJK 字符 + latin 词×1.6）
-    //   publishedPost '# 第一篇正文' → 5；draftPost '# 第三篇正文内容' → 7；其余空内容 → 0
-    expect(data.weeklyStats.postsStarted).toBe(4)
+    // weeklyStats：本周新建 5 篇（含自动译稿）、发布 1 篇；stalePost 的 updatedAt 已回拨 16 天，
+    // 字数只计本周更新的 4 篇（approximateWordCount：CJK 字符 + latin 词×1.6）
+    //   publishedPost '# 第一篇正文' → 5；自动译稿拷贝同内容 → 5；
+    //   draftPost '# 第三篇正文内容' → 7；其余空内容 → 0
+    expect(data.weeklyStats.postsStarted).toBe(5)
     expect(data.weeklyStats.postsPublished).toBe(1)
-    expect(data.weeklyStats.wordsWritten).toBe(12)
+    expect(data.weeklyStats.wordsWritten).toBe(17)
   })
 
   it('seriesProgress：已占用 2-5 → 下一篇 6、缺失 [1]（Audit #2 语义）', async () => {
