@@ -251,6 +251,8 @@ export interface BlogPostListItem {
   id: string
   kind: BlogPostKind
   locale: string
+  /** 双语形态链接（BLOG-TRANSLATION）：同组 = 同一篇文章的 zh/en 两个 Post；null = 尚无译稿 */
+  translationGroupId: string | null
   title: string
   slug: string
   description: string | null

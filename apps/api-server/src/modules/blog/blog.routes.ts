@@ -6,6 +6,7 @@ import { currentUser, requireAdmin } from '../../middleware/auth'
 import { validate } from '../../middleware/validate'
 import {
   createBlogPost,
+  createBlogPostTranslation,
   createBlogSeries,
   createBlogTag,
   getBlogOverview,
@@ -148,6 +149,23 @@ blogAdminRouter.patch(
     }
   },
 )
+
+// BLOG-TRANSLATION：为文章创建对侧语言译稿（DRAFT，同 slug 同组；人工翻译后发布）
+blogAdminRouter.post('/posts/:id/translations', async (req, res, next) => {
+  try {
+    const body = req.body as { targetLocale?: unknown } | undefined
+    sendSuccess(
+      res,
+      await createBlogPostTranslation(
+        currentUser(req).id,
+        String(req.params.id),
+        typeof body?.targetLocale === 'string' ? body.targetLocale : 'en-US',
+      ),
+    )
+  } catch (error) {
+    next(error)
+  }
+})
 
 blogAdminRouter.post('/posts/:id/publish', async (req, res, next) => {
   try {

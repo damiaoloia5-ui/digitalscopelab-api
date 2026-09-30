@@ -46,21 +46,29 @@ export function setup(): void {
     return
   }
 
-  execSync('npx prisma db push --skip-generate', {
+  // --accept-data-loss：三个目标均为一次性测试库（dsl_blog_test / dsl_main_test /
+  // test.db），唯一索引重建等 DDL 触发的 Prisma 数据丢失警告在此可安全放行
+  execSync('npx prisma db push --skip-generate --accept-data-loss', {
     cwd: apiServerDir,
     stdio: 'inherit',
     env: { ...process.env, DATABASE_URL: SQLITE_URL() },
   })
-  execSync('npx prisma db push --skip-generate --schema prisma-blog/schema.prisma', {
-    cwd: apiServerDir,
-    stdio: 'inherit',
-    env: { ...process.env, BLOG_DATABASE_URL: BLOG_URL() },
-  })
-  execSync('npx prisma db push --skip-generate --schema prisma-main/schema.prisma', {
-    cwd: apiServerDir,
-    stdio: 'inherit',
-    env: { ...process.env, MAIN_DATABASE_URL: MAIN_URL() },
-  })
+  execSync(
+    'npx prisma db push --skip-generate --accept-data-loss --schema prisma-blog/schema.prisma',
+    {
+      cwd: apiServerDir,
+      stdio: 'inherit',
+      env: { ...process.env, BLOG_DATABASE_URL: BLOG_URL() },
+    },
+  )
+  execSync(
+    'npx prisma db push --skip-generate --accept-data-loss --schema prisma-main/schema.prisma',
+    {
+      cwd: apiServerDir,
+      stdio: 'inherit',
+      env: { ...process.env, MAIN_DATABASE_URL: MAIN_URL() },
+    },
+  )
 
   // 全部推送成功后才落标记：失败/中断的运行不会跳过下一次推送
   writeFileSync(MARKER_FILE, `${current}\n`)

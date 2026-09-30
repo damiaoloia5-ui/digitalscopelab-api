@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { pinyin } from 'pinyin-pro'
 
 import { getEnv } from '../../config/env'
@@ -53,6 +55,7 @@ interface PostListItemRecord {
   id: string
   kind: string
   locale: string
+  translationGroupId: string | null
   title: string
   slug: string
   description: string | null
@@ -71,6 +74,7 @@ function toListItem(post: PostListItemRecord): BlogPostListItem {
     id: post.id,
     kind: post.kind as BlogPostKind,
     locale: post.locale,
+    translationGroupId: post.translationGroupId,
     title: post.title,
     slug: post.slug,
     description: post.description,
@@ -279,6 +283,123 @@ export async function createBlogPost(
     detail: { slug, kind: post.kind },
   })
   return getBlogPost(post.id)
+}
+
+/**
+ * BLOG-TRANSLATION：为既有 Post 创建对侧语言译稿（一篇博客双形态工作流）。
+ *
+ * 约定（公开端同 slug 对照已就绪，写侧补齐创建通道）：
+ * - 译稿与原文共享同一 slug（(locale, slug) 复合唯一下合法）——
+ *   发布后语言切换器自动获得精确互跳；
+ * - 共享同一 translationGroupId（写侧权威链接：同组 = 同一篇文章的双语形态）；
+ * - 译稿以 DRAFT 落库，内容为原文拷贝——供人工翻译改写，绝不机器假翻译发布；
+ * - 复制分类/标签/系列归属与 devlog 元数据，标题/描述待译（保留原文作起点）。
+ */
+export async function createBlogPostTranslation(
+  adminId: string,
+  id: string,
+  targetLocale = 'en-US',
+): Promise<BlogPostDetail> {
+  if (targetLocale !== 'en-US' && targetLocale !== 'zh-CN') {
+    throw new ValidationError('目标语言仅支持 en-US / zh-CN')
+  }
+  const blog = getBlogPrisma()
+  const source = await blog.post.findUnique({
+    where: { id },
+    include: {
+      category: { select: { name: true, slug: true } },
+      tags: { orderBy: { order: 'asc' }, include: { tag: { select: { name: true, slug: true } } } },
+      seriesItems: { take: 1, include: { series: { select: { slug: true } } } },
+    },
+  })
+  if (source === null) throw new NotFoundError('文章不存在')
+  if (source.locale === targetLocale) {
+    throw new ValidationError(`目标语言与原文相同（${targetLocale}）`)
+  }
+
+  const groupId = source.translationGroupId ?? `tr-${randomUUID()}`
+  if (source.translationGroupId === null) {
+    await blog.post.update({ where: { id }, data: { translationGroupId: groupId } })
+  }
+
+  const existing = await blog.post.findFirst({
+    where: { translationGroupId: groupId, locale: targetLocale },
+    select: { id: true },
+  })
+  if (existing !== null) {
+    throw new ConflictError(`该文章已有 ${targetLocale} 译稿（${existing.id}）`)
+  }
+  const slugTaken = await blog.post.findFirst({
+    where: { slug: source.slug, locale: targetLocale },
+    select: { id: true },
+  })
+  if (slugTaken !== null) {
+    throw new ConflictError(`slug 已被 ${targetLocale} 文章占用：${source.slug}`)
+  }
+
+  // 关系按 slug 预解析为标量外键（Prisma checked-create 对动态嵌套 connect
+  // 的类型收窄过严，运行时合法但过不了类型检查——改为扁平 id 组装）
+  const categoryRow =
+    source.category !== null
+      ? await blog.category.findUnique({
+          where: { slug: source.category.slug },
+          select: { id: true },
+        })
+      : null
+  const tagSlugs = source.tags.map((item) => item.tag.slug)
+  const tagRows =
+    tagSlugs.length > 0
+      ? await blog.tag.findMany({
+          where: { slug: { in: tagSlugs } },
+          select: { id: true, slug: true },
+        })
+      : []
+  const tagIdBySlug = new Map(tagRows.map((row) => [row.slug, row.id]))
+  const tagLinks = source.tags.flatMap((item) => {
+    const tagId = tagIdBySlug.get(item.tag.slug)
+    return tagId === undefined ? [] : [{ tagId, order: item.order }]
+  })
+  const seriesEntry = source.seriesItems[0]
+  const seriesRow =
+    seriesEntry !== undefined
+      ? await blog.series.findUnique({
+          where: { slug: seriesEntry.series.slug },
+          select: { id: true },
+        })
+      : null
+
+  const draft = await blog.post.create({
+    data: {
+      title: source.title,
+      slug: source.slug,
+      kind: source.kind,
+      locale: targetLocale,
+      translationGroupId: groupId,
+      description: source.description,
+      content: source.content,
+      status: 'DRAFT',
+      featured: source.featured,
+      pinned: false,
+      version: source.version,
+      milestone: source.milestone,
+      releaseUrl: source.releaseUrl,
+      ...(categoryRow !== null ? { categoryId: categoryRow.id } : {}),
+      ...(tagLinks.length > 0 ? { tags: { create: tagLinks } } : {}),
+      ...(seriesRow !== null && seriesEntry !== undefined
+        ? { seriesItems: { create: { seriesId: seriesRow.id, order: seriesEntry.order } } }
+        : {}),
+    },
+  })
+
+  await logAdminAction({
+    adminId,
+    product: 'blog',
+    action: 'blog.post.translate',
+    targetType: 'blog.post',
+    targetId: draft.id,
+    detail: { sourceId: id, slug: draft.slug, locale: targetLocale },
+  })
+  return getBlogPost(draft.id)
 }
 
 export async function updateBlogPost(
