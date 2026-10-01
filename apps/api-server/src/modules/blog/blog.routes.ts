@@ -17,6 +17,8 @@ import {
   listBlogTaxonomy,
   mergeBlogTags,
   publishBlogPost,
+  publishDueScheduledPosts,
+  scheduleBlogPost,
   unpublishBlogPost,
   updateBlogPost,
   updateBlogSeries,
@@ -170,6 +172,32 @@ blogAdminRouter.post('/posts/:id/translations', async (req, res, next) => {
 blogAdminRouter.post('/posts/:id/publish', async (req, res, next) => {
   try {
     sendSuccess(res, await publishBlogPost(currentUser(req).id, String(req.params.id)))
+  } catch (error) {
+    next(error)
+  }
+})
+
+/* 定时发布（ADMIN-V2 #3 P0）：schedule 设未来时间；publish-due 扫描到期 */
+blogAdminRouter.post(
+  '/posts/:id/schedule',
+  validate({ body: z.object({ scheduledAt: z.string().datetime({ offset: true }) }) }),
+  async (req, res, next) => {
+    try {
+      const { scheduledAt } = req.validated?.body as { scheduledAt: string }
+      sendSuccess(
+        res,
+        await scheduleBlogPost(currentUser(req).id, String(req.params.id), new Date(scheduledAt)),
+      )
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+blogAdminRouter.post('/posts/publish-due', async (req, res, next) => {
+  try {
+    const count = await publishDueScheduledPosts(currentUser(req).id)
+    sendSuccess(res, { published: count })
   } catch (error) {
     next(error)
   }

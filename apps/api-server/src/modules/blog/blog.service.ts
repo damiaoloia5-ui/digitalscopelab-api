@@ -716,6 +716,60 @@ export async function unpublishBlogPost(adminId: string, id: string): Promise<Bl
   return getBlogPost(id)
 }
 
+/* ---------------- 定时发布（ADMIN-V2 #3 P0，对标参考博客） ---------------- */
+
+export async function scheduleBlogPost(
+  adminId: string,
+  id: string,
+  scheduledAt: Date,
+): Promise<BlogPostDetail> {
+  const blog = getBlogPrisma()
+  const post = await blog.post.findUnique({ where: { id } })
+  if (post === null) throw new NotFoundError('文章不存在')
+  if (post.status === 'PUBLISHED') throw new ConflictError('文章已发布，不能转为定时')
+  if (scheduledAt.getTime() <= Date.now()) {
+    throw new ValidationError('定时发布时间必须在未来')
+  }
+
+  await blog.post.update({
+    where: { id },
+    data: { status: 'SCHEDULED', scheduledAt },
+  })
+  await logAdminAction({
+    adminId,
+    product: 'blog',
+    action: 'blog.post.schedule',
+    targetType: 'blog.post',
+    targetId: id,
+    detail: { scheduledAt: scheduledAt.toISOString() },
+  })
+  return getBlogPost(id)
+}
+
+/** 到期扫描：SCHEDULED 且 scheduledAt ≤ now → PUBLISHED（幂等；由路由层定期调或手动触发） */
+export async function publishDueScheduledPosts(adminId: string): Promise<number> {
+  const blog = getBlogPrisma()
+  const due = await blog.post.findMany({
+    where: { status: 'SCHEDULED', scheduledAt: { lte: new Date() } },
+    select: { id: true, slug: true },
+  })
+  for (const post of due) {
+    await blog.post.update({
+      where: { id: post.id },
+      data: { status: 'PUBLISHED', publishedAt: new Date() },
+    })
+    await logAdminAction({
+      adminId,
+      product: 'blog',
+      action: 'blog.post.publish.scheduled',
+      targetType: 'blog.post',
+      targetId: post.id,
+      detail: { slug: post.slug, auto: true },
+    })
+  }
+  return due.length
+}
+
 function mapSlugConflict(message: string) {
   return (error: unknown) => {
     if (
