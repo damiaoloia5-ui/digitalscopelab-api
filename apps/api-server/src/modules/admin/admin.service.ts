@@ -146,6 +146,116 @@ export async function getUser(userId: string): Promise<AdminUserItem> {
   return toAdminUserItem(user)
 }
 
+/* ---------------- 用户完整画像（ADMIN-V2 #4：操作历史时间线） ---------------- */
+
+export interface AdminUserTimelineEntry {
+  at: string
+  type: 'registered' | 'login' | 'logout' | 'admin_action' | 'project_created' | 'session_started'
+  detail: string
+  metadata?: Record<string, unknown>
+}
+
+export interface AdminUserDetailData extends AdminUserItem {
+  /** 活跃会话（当前在线设备） */
+  activeSessions: Array<{
+    id: string
+    lastSeenAt: string
+    expiresAt: string
+    createdAt: string
+  }>
+  /** 从注册到最后的完整操作时间线（按时间倒序） */
+  timeline: AdminUserTimelineEntry[]
+  timelineTotal: number
+}
+
+export async function getUserDetail(userId: string): Promise<AdminUserDetailData> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: {
+      identities: true,
+      _count: { select: { projects: { where: { deletedAt: null } } } },
+    },
+  })
+  if (user === null) throw new NotFoundError('用户不存在')
+
+  const [sessions, adminLogs, projects] = await Promise.all([
+    prisma.session.findMany({
+      where: { userId },
+      orderBy: { lastSeenAt: 'desc' },
+      take: 20,
+      select: { id: true, lastSeenAt: true, expiresAt: true, createdAt: true },
+    }),
+    prisma.adminActionLog.findMany({
+      where: { adminId: userId },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: { id: true, action: true, product: true, targetType: true, targetId: true, detail: true, createdAt: true },
+    }),
+    prisma.project.findMany({
+      where: { userId, deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      select: { id: true, name: true, createdAt: true },
+    }),
+  ])
+
+  // 时间线聚合（倒序合并三类事件）
+  const timeline: AdminUserTimelineEntry[] = []
+
+  // 注册
+  timeline.push({
+    at: user.createdAt.toISOString(),
+    type: 'registered',
+    detail: `注册（${
+      user.identities.length > 0
+        ? user.identities.map((i) => i.provider).join(' + ')
+        : '未知方式'
+    }）`,
+  })
+
+  // 管理操作
+  for (const log of adminLogs) {
+    timeline.push({
+      at: log.createdAt.toISOString(),
+      type: 'admin_action',
+      detail: `[${log.product}] ${log.action}`,
+      metadata: { targetId: log.targetId, detail: log.detail },
+    })
+  }
+
+  // 项目创建
+  for (const project of projects) {
+    timeline.push({
+      at: project.createdAt.toISOString(),
+      type: 'project_created',
+      detail: `创建项目「${project.name}」`,
+    })
+  }
+
+  // 会话（近似登录时间线）
+  for (const session of sessions) {
+    timeline.push({
+      at: session.createdAt.toISOString(),
+      type: 'session_started',
+      detail: '新会话（登录或新设备）',
+    })
+  }
+
+  timeline.sort((a, b) => b.at.localeCompare(a.at))
+
+  return {
+    ...toAdminUserItem(user),
+    activeSessions: sessions.map((s) => ({
+      id: s.id,
+      lastSeenAt: s.lastSeenAt.toISOString(),
+      expiresAt: s.expiresAt.toISOString(),
+      createdAt: s.createdAt.toISOString(),
+    })),
+    timeline,
+    timelineTotal: timeline.length,
+  }
+}
+
 export async function setUserStatus(
   adminId: string,
   userId: string,

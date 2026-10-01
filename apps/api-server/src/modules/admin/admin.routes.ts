@@ -11,6 +11,7 @@ import {
   getOverview,
   getSystemStatus,
   getUser,
+  getUserDetail,
   listActionLogsPaged,
   listProjects,
   listUsers,
@@ -60,6 +61,15 @@ adminRouter.get('/users', validate({ query: usersQuerySchema }), async (req, res
 adminRouter.get('/users/:id', async (req, res, next) => {
   try {
     sendSuccess(res, await getUser(String(req.params.id)))
+  } catch (error) {
+    next(error)
+  }
+})
+
+/** 用户完整画像（ADMIN-V2 #4）：基本信息+活跃会话+操作时间线 */
+adminRouter.get('/users/:id/detail', async (req, res, next) => {
+  try {
+    sendSuccess(res, await getUserDetail(String(req.params.id)))
   } catch (error) {
     next(error)
   }
