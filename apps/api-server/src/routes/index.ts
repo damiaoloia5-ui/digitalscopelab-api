@@ -9,6 +9,11 @@ import { analyticsRouter } from '../modules/analytics/analytics.routes'
 import { adminRouter, diagramAdminRouter } from '../modules/admin/admin.routes'
 import { blogAuthoringRouter } from '../modules/blog/blog-authoring.routes'
 import { blogAdminRouter } from '../modules/blog/blog.routes'
+import {
+  blogAdminInteractivityRouter,
+  blogPublicInteractivityRouter,
+  mountPostCommentRoutes,
+} from '../modules/blog/blog-interactivity.routes'
 import { mediaPublicRouter } from '../modules/blog/media.routes'
 import { mainAdminRouter, mainCmsPublicRouter } from '../modules/main-cms/main.routes'
 import { mainRebuildRouter } from '../modules/main-cms/main-rebuild.routes'
@@ -238,8 +243,14 @@ apiV1Router.use('/admin', adminRouter)
 apiV1Router.use('/admin/diagram', diagramAdminRouter)
 apiV1Router.use('/admin/blog', blogAdminRouter)
 apiV1Router.use('/admin/blog', blogAuthoringRouter)
+apiV1Router.use('/admin/blog', blogAdminInteractivityRouter)
 apiV1Router.use('/admin/main', mainAdminRouter)
 apiV1Router.use('/cms/main', mainCmsPublicRouter)
+// Blog 互动层公开端点（评论/留言/公告，匿名+限流+审核制，BLOG-INTERACTIVITY）
+// 文章评论挂在 /blog/posts/:slug/comments（与留言板同前缀，统一 /blog 命名空间）
+apiV1Router.use('/blog', blogPublicInteractivityRouter)
+mountPostCommentRoutes(blogPublicInteractivityRouter)
+
 // Phase 6.8 P1-2：Main 重建触发接收端（HMAC 保护，与发送端同仓部署时的闭环）
 apiV1Router.use('/hooks/main', mainRebuildRouter)
 // Phase 6.8 P1-1：Admin Intelligence 运营面（requireAdmin 认证代理 → intelligence server）

@@ -60,6 +60,7 @@ interface PostListItemRecord {
   slug: string
   description: string | null
   status: string
+  scheduledAt: Date | null
   featured: boolean
   pinned: boolean
   publishedAt: Date | null
@@ -75,7 +76,7 @@ function toListItem(post: PostListItemRecord): BlogPostListItem {
     kind: post.kind as BlogPostKind,
     locale: post.locale,
     translationGroupId: post.translationGroupId,
-  scheduledAt: post.scheduledAt?.toISOString() ?? null,
+    scheduledAt: post.scheduledAt?.toISOString() ?? null,
     title: post.title,
     slug: post.slug,
     description: post.description,

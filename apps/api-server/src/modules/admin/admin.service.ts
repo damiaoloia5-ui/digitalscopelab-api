@@ -189,7 +189,15 @@ export async function getUserDetail(userId: string): Promise<AdminUserDetailData
       where: { adminId: userId },
       orderBy: { createdAt: 'desc' },
       take: 100,
-      select: { id: true, action: true, product: true, targetType: true, targetId: true, detail: true, createdAt: true },
+      select: {
+        id: true,
+        action: true,
+        product: true,
+        targetType: true,
+        targetId: true,
+        detail: true,
+        createdAt: true,
+      },
     }),
     prisma.project.findMany({
       where: { userId, deletedAt: null },
@@ -207,9 +215,7 @@ export async function getUserDetail(userId: string): Promise<AdminUserDetailData
     at: user.createdAt.toISOString(),
     type: 'registered',
     detail: `注册（${
-      user.identities.length > 0
-        ? user.identities.map((i) => i.provider).join(' + ')
-        : '未知方式'
+      user.identities.length > 0 ? user.identities.map((i) => i.provider).join(' + ') : '未知方式'
     }）`,
   })
 

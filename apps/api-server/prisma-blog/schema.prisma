@@ -84,6 +84,7 @@ model Post {
 
   revisions      Revision[]
   oldSlugs       OldSlug[]
+  comments       Comment[]
 
   @@unique([locale, slug])
   @@index([locale, status, publishedAt(sort: Desc)])
@@ -190,4 +191,75 @@ model Revision {
   post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
 
   @@index([postId, createdAt])
+}
+
+/* ---------------- Blog 互动层（BLOG-INTERACTIVITY 2026-10-01） ---------------- */
+
+enum CommentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AnnouncementLevel {
+  INFO
+  WARN
+  UPDATE
+}
+
+/// 文章评论：两级嵌套（顶级 parentCommentId=null；回复指向顶级评论），
+/// 匿名（昵称+邮箱），审核制（PENDING→APPROVED/REJECTED）
+model Comment {
+  id               String        @id @default(cuid())
+  postId           String
+  authorName       String        @db.VarChar(40)
+  /// 评论者邮箱（不公开显示；后续邮件通知用）
+  authorEmail      String?       @db.VarChar(120)
+  content          String        @db.VarChar(500)
+  /// 回复目标：null=顶级评论；指向顶级评论 id（扁平单层，不做深层递归）
+  parentCommentId  String?
+  status           CommentStatus @default(PENDING)
+  /// 博主回复（Admin 发出，自动 APPROVED）
+  isAdminReply     Boolean       @default(false)
+  /// 发送方 IP（限流与反垃圾；脱敏展示给管理员）
+  ip               String?       @db.VarChar(45)
+  createdAt        DateTime      @default(now())
+  approvedAt       DateTime?
+  post             Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  parent           Comment?      @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies          Comment[]     @relation("CommentReplies")
+
+  @@index([postId, status, createdAt(sort: Desc)])
+  @@index([parentCommentId])
+  @@index([status, createdAt(sort: Desc)])
+}
+
+/// 留言板：全站级别的公开留言（区别于文章级 Comment）
+model GuestbookEntry {
+  id           String        @id @default(cuid())
+  authorName   String        @db.VarChar(40)
+  authorEmail  String?       @db.VarChar(120)
+  content      String        @db.VarChar(500)
+  status       CommentStatus @default(PENDING)
+  isAdminReply Boolean       @default(false)
+  ip           String?       @db.VarChar(45)
+  createdAt    DateTime      @default(now())
+  approvedAt   DateTime?
+
+  @@index([status, createdAt(sort: Desc)])
+}
+
+/// 公告：单条活跃展示（时间范围内）；可关闭（前端 localStorage）
+model Announcement {
+  id        String            @id @default(cuid())
+  title     String            @db.VarChar(120)
+  content   String            @db.VarChar(500)
+  level     AnnouncementLevel @default(INFO)
+  isActive  Boolean           @default(true)
+  startsAt  DateTime          @default(now())
+  endsAt    DateTime?
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@index([isActive, startsAt, endsAt])
 }
