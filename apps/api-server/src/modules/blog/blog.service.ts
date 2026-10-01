@@ -75,6 +75,7 @@ function toListItem(post: PostListItemRecord): BlogPostListItem {
     kind: post.kind as BlogPostKind,
     locale: post.locale,
     translationGroupId: post.translationGroupId,
+  scheduledAt: post.scheduledAt?.toISOString() ?? null,
     title: post.title,
     slug: post.slug,
     description: post.description,

@@ -259,6 +259,8 @@ export interface BlogPostListItem {
   slug: string
   description: string | null
   status: BlogPostStatus
+  /** 定时发布时间（ADMIN-V2 #3）：SCHEDULED 状态时为未来时间；其余为 null */
+  scheduledAt: string | null
   category: { name: string; slug: string } | null
   tags: string[]
   featured: boolean
