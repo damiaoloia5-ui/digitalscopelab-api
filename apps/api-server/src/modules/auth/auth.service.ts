@@ -5,7 +5,13 @@ import { getEnv } from '../../config/env'
 import { randomSixDigitCode, sha256Hex } from '../../lib/crypto'
 import { hashPassword, verifyPassword } from '../../lib/password'
 import { prisma } from '../../lib/prisma'
-import { AuthenticationError, ConflictError, NotFoundError, RateLimitError } from '../../lib/errors'
+import {
+  AuthenticationError,
+  ConflictError,
+  NotFoundError,
+  RateLimitError,
+  ValidationError,
+} from '../../lib/errors'
 import {
   clearMockOutboxes,
   mockEmail,
@@ -18,6 +24,7 @@ import {
 import {
   CODE_MAX_ATTEMPTS,
   IP_HOURLY_LIMIT,
+  PASSWORD_PATTERN,
   SEND_COOLDOWN_MS,
   TARGET_DAILY_LIMIT,
   VERIFICATION_CODE_TTL_SECONDS,
@@ -219,6 +226,97 @@ export async function findUserByPhone(phone: string): Promise<UserWithIdentities
     include: { user: { include: { identities: true } } },
   })
   return identity?.user ?? null
+}
+
+/* ---------------- AUTH-V2 本轮最小范围：用户名+密码（前台后台共用） ---------------- */
+
+/** 用户名规则：3-24 位字母数字下划线，字母开头；保留字黑名单防冒充系统账号 */
+const USERNAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]{2,23}$/
+const USERNAME_RESERVED = new Set([
+  'admin',
+  'root',
+  'system',
+  'api',
+  'dsl',
+  'official',
+  'support',
+  'login',
+  'register',
+  'user',
+  'test',
+  'demo',
+  'platform',
+])
+
+export function validateUsername(username: string): void {
+  if (!USERNAME_PATTERN.test(username)) {
+    throw new ValidationError('用户名需 3-24 位字母/数字/下划线，且以字母开头')
+  }
+  if (USERNAME_RESERVED.has(username.toLowerCase())) {
+    throw new ConflictError('该用户名已被保留，请换一个')
+  }
+}
+
+export interface RegisterByUsernameInput {
+  username: string
+  password: string
+  displayName?: string
+}
+
+/** 用户名+密码注册（AUTH-V2 〇-0）：建 User + USERNAME 身份（argon2id），返回可登录用户 */
+export async function registerByUsername(
+  input: RegisterByUsernameInput,
+): Promise<UserWithIdentities> {
+  validateUsername(input.username)
+  if (!PASSWORD_PATTERN.test(input.password)) {
+    throw new ValidationError('密码需 8-128 位且包含字母和数字')
+  }
+  const displayName = input.displayName?.trim() || input.username
+  if (displayName.length > 40) {
+    throw new ValidationError('昵称最长 40 个字符')
+  }
+
+  const existing = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'USERNAME', identifier: input.username } },
+    select: { id: true },
+  })
+  if (existing !== null) {
+    throw new ConflictError('该用户名已被注册')
+  }
+
+  return prisma.user.create({
+    data: {
+      displayName,
+      identities: {
+        create: {
+          provider: 'USERNAME',
+          identifier: input.username,
+          credentialHash: await hashPassword(input.password),
+          verifiedAt: new Date(),
+        },
+      },
+    },
+    include: { identities: true },
+  })
+}
+
+export async function loginByUsernamePassword(
+  username: string,
+  password: string,
+): Promise<UserWithIdentities> {
+  const identity = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'USERNAME', identifier: username } },
+    include: { user: { include: { identities: true } } },
+  })
+  if (identity === null || identity.credentialHash === null) {
+    throw new AuthenticationError('用户名或密码不正确')
+  }
+  const ok = await verifyPassword(identity.credentialHash, password)
+  if (!ok) {
+    throw new AuthenticationError('用户名或密码不正确')
+  }
+  assertUserActive(identity.user)
+  return identity.user
 }
 
 export async function verifyPasswordForUser(
@@ -425,7 +523,13 @@ export function toPublicIdentity(identity: {
   verifiedAt: Date | null
 }): PublicIdentity {
   const provider: AuthProvider =
-    identity.provider === 'PHONE' ? 'PHONE' : identity.provider === 'EMAIL' ? 'EMAIL' : 'WECHAT'
+    identity.provider === 'PHONE'
+      ? 'PHONE'
+      : identity.provider === 'EMAIL'
+        ? 'EMAIL'
+        : identity.provider === 'USERNAME'
+          ? 'USERNAME'
+          : 'WECHAT'
   return {
     id: identity.id,
     provider,

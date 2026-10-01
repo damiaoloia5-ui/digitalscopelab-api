@@ -18,8 +18,10 @@ import {
   bindWechatTicket,
   findUserByPhone,
   loginByPhoneWithCode,
+  loginByUsernamePassword,
   loginByWechatTicket,
   pickDevCode,
+  registerByUsername,
   sendVerificationCode,
   setPassword,
   toPublicIdentity,
@@ -251,6 +253,99 @@ authRouter.post(
         user: toPublicUser(user),
         identities: user.identities.map(toPublicIdentity),
       })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+/* ---------------- AUTH-V2 〇-0：用户名+密码（本轮唯一前台注册/登录入口） ---------------- */
+
+const usernameSchema = z
+  .string()
+  .trim()
+  .min(3)
+  .max(24)
+  .regex(/^[a-zA-Z][a-zA-Z0-9_]{2,23}$/, '用户名需 3-24 位字母/数字/下划线，且以字母开头')
+
+authRouter.post(
+  '/username/register',
+  validate({
+    body: z.object({
+      username: usernameSchema,
+      password: z.string().regex(PASSWORD_PATTERN, '密码需 8-128 位且包含字母和数字'),
+      displayName: z.string().trim().max(40).optional(),
+    }),
+  }),
+  async (req, res, next) => {
+    try {
+      const input = req.validated?.body as {
+        username: string
+        password: string
+        displayName?: string
+      }
+      const user = await registerByUsername(input)
+      await rotateIncomingSession(req)
+      const token = await createSession(user.id)
+      setSessionCookie(res, token)
+      logger.info('user_registered', {
+        userId: user.id,
+        method: 'username',
+        requestId: req.requestId,
+      })
+      sendSuccess(res, {
+        user: toPublicUser(user),
+        identities: user.identities.map(toPublicIdentity),
+      })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+authRouter.post(
+  '/username/login',
+  validate({
+    body: z.object({
+      username: usernameSchema,
+      password: z.string().min(1).max(128),
+    }),
+  }),
+  async (req, res, next) => {
+    try {
+      const { username, password } = req.validated?.body as {
+        username: string
+        password: string
+      }
+
+      const guardKey = `username:${username}`
+      const guard = await loginGuard.check(guardKey, req.ip ?? null)
+      if (!guard.allowed) {
+        res.set('Retry-After', String(guard.retryAfterSeconds))
+        throw new RateLimitError('失败次数过多，请稍后重试')
+      }
+
+      try {
+        const user = await loginByUsernamePassword(username, password)
+        await loginGuard.reset(guardKey, req.ip ?? null)
+        await rotateIncomingSession(req)
+        const token = await createSession(user.id)
+        setSessionCookie(res, token)
+        logger.info('user_logged_in', {
+          userId: user.id,
+          method: 'username',
+          requestId: req.requestId,
+        })
+        sendSuccess(res, {
+          user: toPublicUser(user),
+          identities: user.identities.map(toPublicIdentity),
+        })
+      } catch (error) {
+        if (error instanceof AuthenticationError) {
+          await loginGuard.recordFailure(guardKey, req.ip ?? null)
+        }
+        throw error
+      }
     } catch (error) {
       next(error)
     }

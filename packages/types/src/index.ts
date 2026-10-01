@@ -90,6 +90,8 @@ export const AUTH_PROVIDERS = {
   PHONE: 'PHONE',
   WECHAT: 'WECHAT',
   EMAIL: 'EMAIL',
+  /** AUTH-V2 〇-0：用户名+密码（本轮前台后台唯一注册登录方式） */
+  USERNAME: 'USERNAME',
 } as const
 
 export type AuthProvider = (typeof AUTH_PROVIDERS)[keyof typeof AUTH_PROVIDERS]
