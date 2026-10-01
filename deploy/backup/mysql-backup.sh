@@ -60,7 +60,7 @@ seal_file() {
 
 mkdir -p "${BACKUP_ROOT}"
 
-for db in "${DSL_MYSQL_DATABASES:-dsl_blog dsl_main}"; do
+for db in "${DSL_MYSQL_DATABASES:-dsl_blog dsl_main dsl_intel}"; do
   echo "==> mysqldump ${db}"
   # --single-transaction：InnoDB 一致性快照，不锁表；失败即中止（set -e）
   mysqldump --single-transaction --no-tablespaces --routines --triggers "${db}" \
