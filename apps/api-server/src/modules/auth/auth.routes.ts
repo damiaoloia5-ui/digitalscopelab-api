@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { maskPhone } from '@digitalscopelab/utils'
 
 import { getEnv } from '../../config/env'
-import { AuthenticationError, RateLimitError } from '../../lib/errors'
+import { AuthenticationError, AuthorizationError, RateLimitError } from '../../lib/errors'
 import { logger } from '../../lib/logger'
 import { prisma } from '../../lib/prisma'
 import { sendFailure, sendSuccess } from '../../lib/response'
@@ -309,13 +309,16 @@ authRouter.post(
     body: z.object({
       username: usernameSchema,
       password: z.string().min(1).max(128),
+      /** 登录场景：'admin' = 管理后台登录，要求 ADMIN 角色（普通用户仅可登前台） */
+      scope: z.enum(['admin']).optional(),
     }),
   }),
   async (req, res, next) => {
     try {
-      const { username, password } = req.validated?.body as {
+      const { username, password, scope } = req.validated?.body as {
         username: string
         password: string
+        scope?: 'admin'
       }
 
       const guardKey = `username:${username}`
@@ -327,6 +330,12 @@ authRouter.post(
 
       try {
         const user = await loginByUsernamePassword(username, password)
+        // 权限边界（用户裁定）：后台登录仅限管理员；密码已验证正确，
+        // 用 AuthorizationError（403）拒绝——不计入登录失败次数
+        if (scope === 'admin' && user.role !== 'ADMIN') {
+          await loginGuard.reset(guardKey, req.ip ?? null)
+          throw new AuthorizationError('该账号不是管理员，无权登录后台')
+        }
         await loginGuard.reset(guardKey, req.ip ?? null)
         await rotateIncomingSession(req)
         const token = await createSession(user.id)

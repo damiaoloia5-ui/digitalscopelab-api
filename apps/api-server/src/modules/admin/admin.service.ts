@@ -3,6 +3,7 @@ import { z } from 'zod'
 
 import { getEnv } from '../../config/env'
 import { ConflictError, NotFoundError, ValidationError } from '../../lib/errors'
+import { hashPassword } from '../../lib/password'
 import { prisma } from '../../lib/prisma'
 
 import { logAdminAction } from './audit'
@@ -294,6 +295,67 @@ export async function setUserStatus(
   ])
 
   return getUser(userId)
+}
+
+/** 重置用户登录密码（用户数据处理）：仅支持账号密码（USERNAME）登录方式；
+ *  重置后吊销该用户全部会话（旧凭据全线失效）。 */
+export async function resetUserPassword(
+  adminId: string,
+  userId: string,
+  newPassword: string,
+): Promise<{ ok: true }> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { identities: true },
+  })
+  if (user === null) throw new NotFoundError('用户不存在')
+  const usernameIdentity = user.identities.find((item) => item.provider === 'USERNAME')
+  if (usernameIdentity === undefined) {
+    throw new ValidationError('该用户没有账号密码登录方式（无 USERNAME 身份），无法重置')
+  }
+
+  await prisma.$transaction([
+    prisma.authIdentity.update({
+      where: { id: usernameIdentity.id },
+      data: { credentialHash: await hashPassword(newPassword) },
+    }),
+    prisma.session.deleteMany({ where: { userId } }),
+    logAdminAction({
+      adminId,
+      action: 'user.password.reset',
+      targetType: 'user',
+      targetId: userId,
+    }),
+  ])
+  return { ok: true }
+}
+
+/** 删除用户及其全部数据（用户数据处理，不可恢复）：
+ *  会话、登录身份、云端项目与图表随用户级联清理；审计日志保留（合规留痕）。
+ *  护栏：不能删除自己；不能删除 ADMIN 账号。 */
+export async function deleteUser(adminId: string, userId: string): Promise<{ ok: true }> {
+  const user = await prisma.user.findUnique({ where: { id: userId } })
+  if (user === null) throw new NotFoundError('用户不存在')
+  if (user.id === adminId) throw new ValidationError('不能删除自己')
+  if (user.role === 'ADMIN') {
+    throw new ValidationError('不能删除管理员账号（先移交/降级后再处理）')
+  }
+
+  await prisma.$transaction([
+    prisma.session.deleteMany({ where: { userId } }),
+    prisma.diagram.deleteMany({ where: { project: { userId } } }),
+    prisma.project.deleteMany({ where: { userId } }),
+    prisma.authIdentity.deleteMany({ where: { userId } }),
+    prisma.user.delete({ where: { id: userId } }),
+    logAdminAction({
+      adminId,
+      action: 'user.delete',
+      targetType: 'user',
+      targetId: userId,
+      detail: JSON.stringify({ displayName: user.displayName }),
+    }),
+  ])
+  return { ok: true }
 }
 
 export async function listProjects(input: { page: number; pageSize: number }) {

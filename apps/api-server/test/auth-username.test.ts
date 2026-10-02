@@ -14,7 +14,16 @@ import { clearMockOutboxes } from '../src/modules/auth/providers/registry'
 const app = createApp()
 
 async function resetUsers(): Promise<void> {
-  const usernames = ['alice_dev', 'bob_test', 'admin', 'root', 'root2', '1badname', 'ok']
+  const usernames = [
+    'alice_dev',
+    'bob_test',
+    'admin',
+    'root',
+    'root2',
+    '1badname',
+    'ok',
+    'boss_admin',
+  ]
   const identities = await prisma.authIdentity.findMany({
     where: { provider: 'USERNAME', identifier: { in: usernames } },
     select: { userId: true },
@@ -133,5 +142,41 @@ describe('用户名登录 /auth/username/login', () => {
 
     const meOld = await request(app).get('/api/v1/auth/me').set('Cookie', oldCookie)
     expect(meOld.status).toBe(401)
+  })
+
+  it('权限边界：scope=admin 时 USER 被拒（403 不发会话），ADMIN 放行；无 scope 前台照常', async () => {
+    // 普通用户注册（USER 角色）
+    await request(app)
+      .post('/api/v1/auth/username/register')
+      .send({ username: 'alice_dev', password: 'Passw0rd123' })
+
+    // 后台登录被拒：403 + 明确文案 + 不下发会话 Cookie
+    const denied = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({ username: 'alice_dev', password: 'Passw0rd123', scope: 'admin' })
+    expect(denied.status).toBe(403)
+    expect(denied.body.error.message).toBe('该账号不是管理员，无权登录后台')
+    expect(denied.headers['set-cookie']).toBeUndefined()
+
+    // 拒绝不计入登录失败（紧接着的正确密码前台登录不被限流）
+    const frontLogin = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({ username: 'alice_dev', password: 'Passw0rd123' })
+    expect(frontLogin.status).toBe(200)
+
+    // 管理员：用例内自建（resetUsers 会清掉种子账号）——注册后提权 ADMIN
+    const adminReg = await request(app)
+      .post('/api/v1/auth/username/register')
+      .send({ username: 'boss_admin', password: 'Passw0rd123' })
+    expect(adminReg.status).toBe(200)
+    await prisma.user.update({
+      where: { id: adminReg.body.data.user.id },
+      data: { role: 'ADMIN' },
+    })
+    const adminLogin = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({ username: 'boss_admin', password: 'Passw0rd123', scope: 'admin' })
+    expect(adminLogin.status).toBe(200)
+    expect(adminLogin.body.data.user.role).toBe('ADMIN')
   })
 })

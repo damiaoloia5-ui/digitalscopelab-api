@@ -243,3 +243,122 @@ async function getCode(phone: string): Promise<string> {
   }
   throw new Error('no code')
 }
+
+describe('用户数据处理：重置密码 / 删除用户', () => {
+  /** 临时测试账号的口令 fixture（用例内即建即弃，非真实凭据） */
+  const RESET_PASSWORD_OLD = 'Passw0rd123'
+  const RESET_PASSWORD_NEW = 'NewPassw0rd456'
+
+  it('重置密码：更新 USERNAME 凭据 + 吊销全部会话 + 审计；无 USERNAME 身份 → 400', async () => {
+    const adminCookie = await loginAdmin('13833330003')
+
+    // 建一个账号密码用户（带活跃会话）
+    const reg = await request(app)
+      .post('/api/v1/auth/username/register')
+      .send({ username: 'reset_me_1', password: RESET_PASSWORD_OLD })
+    const userCookie = reg.headers['set-cookie']?.[0] ?? ''
+    const userId = reg.body.data.user.id
+
+    // 重置
+    const reset = await request(app)
+      .patch(`/api/v1/admin/users/${userId}/password`)
+      .set('Cookie', adminCookie)
+      .send({ newPassword: RESET_PASSWORD_NEW })
+    expect(reset.status).toBe(200)
+    expect(reset.body.data.ok).toBe(true)
+
+    // 旧会话被吊销
+    expect((await request(app).get('/api/v1/auth/me').set('Cookie', userCookie)).status).toBe(401)
+    // 旧密码失效、新密码可登（前台）
+    expect(
+      (
+        await request(app)
+          .post('/api/v1/auth/username/login')
+          .send({ username: 'reset_me_1', password: RESET_PASSWORD_OLD })
+      ).status,
+    ).toBe(401)
+    expect(
+      (
+        await request(app)
+          .post('/api/v1/auth/username/login')
+          .send({ username: 'reset_me_1', password: RESET_PASSWORD_NEW })
+      ).status,
+    ).toBe(200)
+
+    // 审计
+    const logs = await request(app).get('/api/v1/admin/logs').set('Cookie', adminCookie)
+    expect(logs.body.data.items[0].action).toBe('user.password.reset')
+
+    // 无 USERNAME 身份（纯手机号用户）→ 400
+    const phoneCookie = await loginAndGetCookie(app, '13833330004')
+    const phoneId = (await request(app).get('/api/v1/auth/me').set('Cookie', phoneCookie)).body
+      .data.user.id
+    const noIdentity = await request(app)
+      .patch(`/api/v1/admin/users/${phoneId}/password`)
+      .set('Cookie', adminCookie)
+      .send({ newPassword: RESET_PASSWORD_NEW })
+    expect(noIdentity.status).toBe(400)
+
+    // 参数校验：短密码 → 400
+    const short = await request(app)
+      .patch(`/api/v1/admin/users/${userId}/password`)
+      .set('Cookie', adminCookie)
+      .send({ newPassword: 'short' })
+    expect(short.status).toBe(400)
+  })
+
+  it('删除用户：级联清理会话/身份/项目/图表 + 审计；不可删自己与 ADMIN', async () => {
+    const adminCookie = await loginAdmin('13833330003')
+    const adminId = (await request(app).get('/api/v1/auth/me').set('Cookie', adminCookie)).body.data
+      .user.id
+
+    // 建目标用户 + 项目 + 图表（云端数据）
+    const reg = await request(app)
+      .post('/api/v1/auth/username/register')
+      .send({ username: 'delete_me_1', password: RESET_PASSWORD_OLD })
+    const userId = reg.body.data.user.id
+    const project = await prisma.project.create({
+      data: { userId, name: '待删项目', deletedAt: null },
+    })
+    await prisma.diagram.create({
+      data: { projectId: project.id, title: '待删图表', document: '{"version":1}' },
+    })
+
+    // 护栏：删自己 / 删 ADMIN
+    const self = await request(app)
+      .delete(`/api/v1/admin/users/${adminId}`)
+      .set('Cookie', adminCookie)
+    expect(self.status).toBe(400)
+    const anotherAdminCookie = await loginAdmin('13833331001')
+    const anotherAdminId = (
+      await request(app).get('/api/v1/auth/me').set('Cookie', anotherAdminCookie)
+    ).body.data.user.id
+    const delAdmin = await request(app)
+      .delete(`/api/v1/admin/users/${anotherAdminId}`)
+      .set('Cookie', adminCookie)
+    expect(delAdmin.status).toBe(400)
+
+    // 删除普通用户
+    const del = await request(app)
+      .delete(`/api/v1/admin/users/${userId}`)
+      .set('Cookie', adminCookie)
+    expect(del.status).toBe(200)
+
+    // 级联验证
+    expect(await prisma.user.findUnique({ where: { id: userId } })).toBeNull()
+    expect(await prisma.authIdentity.count({ where: { userId } })).toBe(0)
+    expect(await prisma.session.count({ where: { userId } })).toBe(0)
+    expect(await prisma.project.count({ where: { userId } })).toBe(0)
+    expect(await prisma.diagram.count({ where: { projectId: project.id } })).toBe(0)
+
+    // 审计保留
+    const logs = await request(app).get('/api/v1/admin/logs').set('Cookie', adminCookie)
+    expect(logs.body.data.items[0].action).toBe('user.delete')
+
+    // 不存在的用户 → 404
+    const ghost = await request(app)
+      .delete(`/api/v1/admin/users/${userId}`)
+      .set('Cookie', adminCookie)
+    expect(ghost.status).toBe(404)
+  })
+})

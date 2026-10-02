@@ -7,6 +7,7 @@ import { sendSuccess } from '../../lib/response'
 import { currentUser, requireAdmin } from '../../middleware/auth'
 import { validate } from '../../middleware/validate'
 import {
+  deleteUser,
   getConfig,
   getOverview,
   getSystemStatus,
@@ -15,6 +16,7 @@ import {
   listActionLogsPaged,
   listProjects,
   listUsers,
+  resetUserPassword,
   setConfig,
   setUserStatus,
 } from './admin.service'
@@ -31,6 +33,7 @@ const usersQuerySchema = pageQuerySchema.extend({
   search: z.string().trim().max(60).optional(),
 })
 const statusSchema = z.object({ status: z.enum(['ACTIVE', 'BANNED']) })
+const passwordResetSchema = z.object({ newPassword: z.string().min(8).max(128) })
 const configSchema = z.record(z.string(), z.string())
 
 export const adminRouter = Router()
@@ -80,6 +83,32 @@ adminRouter.patch('/users/:id/status', validate({ body: statusSchema }), async (
     const { status } = req.validated?.body as { status: 'ACTIVE' | 'BANNED' }
     const user = await setUserStatus(currentUser(req).id, String(req.params.id), status)
     sendSuccess(res, user)
+  } catch (error) {
+    next(error)
+  }
+})
+
+/** 用户数据处理：重置登录密码（吊销全部会话） */
+adminRouter.patch(
+  '/users/:id/password',
+  validate({ body: passwordResetSchema }),
+  async (req, res, next) => {
+    try {
+      const { newPassword } = req.validated?.body as { newPassword: string }
+      sendSuccess(
+        res,
+        await resetUserPassword(currentUser(req).id, String(req.params.id), newPassword),
+      )
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+/** 用户数据处理：删除用户及其全部数据（不可恢复；护栏见 service） */
+adminRouter.delete('/users/:id', async (req, res, next) => {
+  try {
+    sendSuccess(res, await deleteUser(currentUser(req).id, String(req.params.id)))
   } catch (error) {
     next(error)
   }
