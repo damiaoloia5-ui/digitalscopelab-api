@@ -22,6 +22,7 @@ import { toolsAdminRouter } from '../modules/tools-analytics/tools-analytics.rou
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
+import { siteConfigRouter } from './site-config.routes'
 
 export { healthRouter } from './health.routes'
 
@@ -40,6 +41,7 @@ apiV1Router.get('/', (_req, res) => {
       { method: 'GET', path: '/api/v1/health', summary: '健康检查（存活）' },
       { method: 'GET', path: '/api/v1/health/ready', summary: '健康检查（就绪，含数据库状态）' },
       { method: 'GET', path: '/api/v1/system/info', summary: '系统信息' },
+      { method: 'GET', path: '/api/v1/site-config', summary: '公开站点配置（站点公告/维护位）' },
       { method: 'GET', path: '/api/v1/auth/capabilities', summary: '各登录方式可用性' },
       { method: 'POST', path: '/api/v1/auth/sms/send', summary: '发送短信登录验证码（LOGIN）' },
       { method: 'POST', path: '/api/v1/auth/sms/login', summary: '手机验证码登录（自动注册）' },
@@ -236,6 +238,8 @@ apiV1Router.get('/', (_req, res) => {
 
 apiV1Router.use('/health', healthRouter)
 apiV1Router.use('/system', systemRouter)
+// 公开站点配置（站点公告横幅；30s 缓存，见 site-config.routes.ts）
+apiV1Router.use('/site-config', siteConfigRouter)
 apiV1Router.use('/auth', authRouter)
 apiV1Router.use('/projects', projectsRouter)
 apiV1Router.use('/diagrams', diagramsRouter)
