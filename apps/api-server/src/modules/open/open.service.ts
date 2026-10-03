@@ -389,6 +389,17 @@ export async function updateProject(adminId: string, id: string, input: ProjectP
   if (input.featured !== undefined) data.featured = input.featured
   if (input.order !== undefined) data.order = input.order
 
+  // 不变式：已有版本后禁止改 slug——发行包 storageKey/磁盘目录按旧 slug 落位
+  //（open/<slug>/<version>/...），改名会让既有下载全部失联（ADR-030 复查修复）
+  if (input.slug !== undefined && input.slug !== existing.slug) {
+    const releaseCount = await open.openRelease.count({ where: { projectId: id } })
+    if (releaseCount > 0) {
+      throw new ConflictError(
+        '项目已有发行版本，禁止修改 slug（下载路径稳定性）；如需更换请新建项目',
+      )
+    }
+  }
+
   await open.openProject.update({ where: { id }, data }).catch((error: unknown) => {
     if (
       typeof error === 'object' &&
@@ -551,8 +562,11 @@ export async function updateRelease(adminId: string, releaseId: string, input: R
     targetType: 'open.release',
     targetId: existing.version,
   })
-  // changelog 影响公开页面 → 已上架版本触发重建
-  if (existing.status === 'PUBLISHED' && input.changelog !== undefined) {
+  // changelog/channel 都影响公开页面（更新说明与稳定/测试徽章）→ 已上架版本触发重建
+  if (
+    existing.status === 'PUBLISHED' &&
+    (input.changelog !== undefined || input.channel !== undefined)
+  ) {
     void triggerOpenRebuild('release.update')
   }
   return getProject(existing.projectId)
@@ -565,6 +579,8 @@ export async function deleteRelease(adminId: string, releaseId: string) {
     include: { project: { select: { id: true, slug: true } } },
   })
   if (existing === null) throw new NotFoundError('版本不存在')
+
+  await assertProjectStaysDownloadable(open, existing.projectId, { releaseId })
 
   await open.openRelease.delete({ where: { id: releaseId } })
   await removeOpenTree(`${existing.project.slug}/${existing.version}`)
@@ -611,6 +627,9 @@ export async function unpublishRelease(adminId: string, releaseId: string) {
   const open = getOpenPrisma()
   const existing = await open.openRelease.findUnique({ where: { id: releaseId } })
   if (existing === null) throw new NotFoundError('版本不存在')
+
+  await assertProjectStaysDownloadable(open, existing.projectId, { releaseId })
+
   await open.openRelease.update({ where: { id: releaseId }, data: { status: 'DRAFT' } })
   await logAdminAction({
     adminId,
@@ -626,6 +645,39 @@ export async function unpublishRelease(adminId: string, releaseId: string) {
 }
 
 /* ---------------- 发行包（Artifact） ---------------- */
+
+/**
+ * 「有点可下」不变式守卫（ADR-030 复查修复）：
+ * 项目处于 PUBLISHED 时，任何会使公开可下载版本数归零的操作（下架/删除
+ * 最后一个可下版本、删除其最后一个发行包）一律 409——公开站上永远
+ * "有点可下"。下架项目本身不受限（那是显式的整店关闭）。
+ */
+async function assertProjectStaysDownloadable(
+  open: ReturnType<typeof getOpenPrisma>,
+  projectId: string,
+  removing: { releaseId?: string; artifactId?: string },
+): Promise<void> {
+  const project = await open.openProject.findUnique({
+    where: { id: projectId },
+    select: { status: true },
+  })
+  if (project?.status !== 'PUBLISHED') return
+
+  const releases = await open.openRelease.findMany({
+    where: { projectId, status: 'PUBLISHED' },
+    include: { artifacts: { select: { id: true } } },
+  })
+  const remains = releases.some(
+    (release) =>
+      release.id !== removing.releaseId &&
+      release.artifacts.some((artifact) => artifact.id !== removing.artifactId),
+  )
+  if (!remains) {
+    throw new ConflictError(
+      '该操作会让已上架项目失去全部可下载版本——请先下架项目，或保留至少一个可下载版本',
+    )
+  }
+}
 
 export async function attachArtifact(
   adminId: string,
@@ -684,6 +736,8 @@ export async function detachArtifact(adminId: string, artifactId: string) {
     include: { release: { select: { id: true, status: true, projectId: true } } },
   })
   if (artifact === null) throw new NotFoundError('发行包不存在')
+
+  await assertProjectStaysDownloadable(open, artifact.release.projectId, { artifactId })
 
   await open.openArtifact.delete({ where: { id: artifactId } })
   await removeArtifactFile(artifact.storageKey)
@@ -801,7 +855,11 @@ export interface OpenPublishedBundle {
 }
 
 function toPublicProject(row: ProjectRow) {
-  const releases = (row.releases ?? []).filter((release) => release.status === 'PUBLISHED')
+  // 纵深防御（ADR-030 复查修复）：只装配"可下"的版本（PUBLISHED 且 ≥1 文件）；
+  // 正常路径下发布不变式已保证不会出现无文件版本，此处兜底异常/历史数据
+  const releases = (row.releases ?? []).filter(
+    (release) => release.status === 'PUBLISHED' && release.artifacts.length > 0,
+  )
   const mapped = releases.map(toReleaseItem)
   return {
     slug: row.slug,
@@ -835,15 +893,22 @@ export async function getPublishedOpenBundle(): Promise<OpenPublishedBundle> {
     sourceFiles: Array<{ path: string; language: string; content: string; order: number }>
   })[]
   return {
-    projects: rows.map((row) => ({
-      ...toPublicProject(row),
-      sourceFiles: row.sourceFiles.map((file) => ({
-        path: file.path,
-        language: file.language,
-        content: file.content,
-        order: file.order,
+    // 与 toPublicProject 同一"可下"口径：无可下版本的项目不进公开面
+    projects: rows
+      .filter((row) =>
+        (row.releases ?? []).some(
+          (release) => release.status === 'PUBLISHED' && release.artifacts.length > 0,
+        ),
+      )
+      .map((row) => ({
+        ...toPublicProject(row),
+        sourceFiles: row.sourceFiles.map((file) => ({
+          path: file.path,
+          language: file.language,
+          content: file.content,
+          order: file.order,
+        })),
       })),
-    })),
     publishedAt: new Date().toISOString(),
   }
 }
