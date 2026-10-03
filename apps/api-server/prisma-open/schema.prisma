@@ -1,0 +1,118 @@
+// DigitalScope Open（开源台）— 内容与发行数据模型（ADR-030，2026-10-03）
+//
+// ⚠️ 所有权：与 Main 同族——前台仓（digitalscopelab-open）无数据库与后端；
+// schema、迁移与写入全部由本仓库（api）拥有。前台仅经构建期 API 快照消费
+// （GET /api/v1/cms/open/published，X-CMS-Token）。
+//
+// - 双语字段以 LocalizedText JSON（zhCN/enUS）存储，边界由 zod 校验；
+//   内容级 locale 独立：zhCN 必填、enUS 允许空串（= 未提供英文，en 树不假翻译）；
+// - 公开态 = status PUBLISHED 的 Project/Release（Blog 式 status 直读，无快照表：
+//   逐项目/逐版本发布语义，ADR-030 决策 4）；
+// - 包文件本体落 ${MEDIA_DIR}/open/<slug>/<version>/<filename>（DB 只存
+//   storageKey + sha256 + size）；
+// - 数据库：MySQL dsl_open（OPEN_DATABASE_URL）。
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/@prisma-open/client"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("OPEN_DATABASE_URL")
+}
+
+/// 开源项目（一个项目 = 介绍 + 源码展示 + 多版本发行）
+model OpenProject {
+  id          String   @id @default(cuid())
+  /// URL 标识（^[a-z0-9-]+$，详情路由 /projects/:slug）
+  slug        String   @unique
+  /// 品牌名——刻意不本地化（与 Main Service.name 同语义）
+  name        String
+  /// LocalizedText JSON：一句话标语
+  tagline     String   @db.Text
+  /// LocalizedText JSON：Markdown 介绍
+  description String   @db.Text
+  /// JSON string[]：技术/分类标签（行业术语，不本地化）
+  tags        String?  @db.Text
+  /// JSON string[]：windows | macos | linux | web | cli | script | source
+  platforms   String?  @db.Text
+  /// 开源协议（默认 MIT）
+  license     String   @default("MIT")
+  /// 外部仓库镜像（任意 https:// URL，如 GitHub；站内详情页即项目主页）
+  repoUrl     String?
+  /// DRAFT | PUBLISHED | ARCHIVED（公开站仅见 PUBLISHED）
+  status      String   @default("DRAFT")
+  featured    Boolean  @default(false)
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  releases    OpenRelease[]
+  sourceFiles OpenSourceFile[]
+
+  @@index([status, order])
+}
+
+/// 项目发行版本（Release）
+model OpenRelease {
+  id          String    @id @default(cuid())
+  projectId   String
+  /// 语义版本（^\d+\.\d+\.\d+(-[a-z0-9.]+)?$，如 1.0.0 / 0.3.0-beta.1）
+  version     String
+  /// STABLE | BETA
+  channel     String    @default("STABLE")
+  /// LocalizedText JSON（Markdown 更新说明；可空）
+  changelog   String?   @db.Text
+  /// DRAFT | PUBLISHED
+  status      String    @default("DRAFT")
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  project   OpenProject   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  artifacts OpenArtifact[]
+
+  @@unique([projectId, version])
+  @@index([status])
+}
+
+/// 发行包文件（安装包/压缩包；本体在磁盘，DB 存元数据）
+model OpenArtifact {
+  id            String   @id @default(cuid())
+  releaseId     String
+  /// 纯文件名（^[A-Za-z0-9._-]+$，无路径成分）
+  filename      String
+  /// 存储键 open/<slug>/<version>/<filename>（唯一；MEDIA_DIR 下相对路径）
+  storageKey    String   @unique
+  /// 字节数（上传时流式统计）
+  size          Int
+  /// sha256 hex（上传时流式计算；前台展示供校验）
+  sha256        String
+  /// windows | macos | linux | web | cli | script | source（可空=未标注）
+  platform      String?
+  downloadCount Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  release OpenRelease @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+
+  @@index([releaseId])
+}
+
+/// 源码文件展示（"代码内容"：管理员贴入/上传的文本文件，前台 Shiki 高亮）
+model OpenSourceFile {
+  id        String   @id @default(cuid())
+  projectId String
+  /// 仓库内相对路径（禁 .. 与绝对路径；唯一约束 @projectId+path）
+  path      String
+  /// 高亮语言（text/typescript/python/...；未知语言前台降级纯文本）
+  language  String
+  content   String   @db.LongText
+  order     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project OpenProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, path])
+}

@@ -291,8 +291,8 @@ describe('用户数据处理：重置密码 / 删除用户', () => {
 
     // 无 USERNAME 身份（纯手机号用户）→ 400
     const phoneCookie = await loginAndGetCookie(app, '13833330004')
-    const phoneId = (await request(app).get('/api/v1/auth/me').set('Cookie', phoneCookie)).body
-      .data.user.id
+    const phoneId = (await request(app).get('/api/v1/auth/me').set('Cookie', phoneCookie)).body.data
+      .user.id
     const noIdentity = await request(app)
       .patch(`/api/v1/admin/users/${phoneId}/password`)
       .set('Cookie', adminCookie)

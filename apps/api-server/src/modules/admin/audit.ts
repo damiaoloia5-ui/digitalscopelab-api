@@ -9,7 +9,7 @@ import { prisma } from '../../lib/prisma'
  * 定位资源，detail 为可选 metadata（JSON 序列化）。
  */
 
-export type AuditProduct = 'platform' | 'diagram' | 'blog' | 'main'
+export type AuditProduct = 'platform' | 'diagram' | 'blog' | 'main' | 'open'
 
 export interface AuditEvent {
   adminId: string

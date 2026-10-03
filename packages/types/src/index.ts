@@ -329,3 +329,112 @@ export interface BlogOverviewData {
   categories: number
   tags: number
 }
+
+/* ---------------- Open 开源台（ADR-030，2026-10-03） ---------------- */
+
+/** 双语文本（内容级 locale 独立：zhCN 必填；enUS 空串 = 未提供英文） */
+export interface LocalizedText {
+  zhCN: string
+  enUS: string
+}
+
+export type OpenProjectStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'
+export type OpenReleaseStatus = 'DRAFT' | 'PUBLISHED'
+export type OpenReleaseChannel = 'STABLE' | 'BETA'
+/** 发行包/项目平台标注（source = 源码包） */
+export type OpenPlatform = 'windows' | 'macos' | 'linux' | 'web' | 'cli' | 'script' | 'source'
+
+export interface OpenArtifactItem {
+  id: string
+  filename: string
+  size: number
+  sha256: string
+  platform: OpenPlatform | string | null
+  downloadCount: number
+  createdAt: string
+}
+
+export interface OpenReleaseItem {
+  id: string
+  version: string
+  channel: OpenReleaseChannel | string
+  changelog: LocalizedText | null
+  status: OpenReleaseStatus | string
+  publishedAt: string | null
+  createdAt: string
+  artifacts: OpenArtifactItem[]
+}
+
+export interface OpenSourceFileItem {
+  id: string
+  path: string
+  language: string
+  content: string
+  order: number
+}
+
+/** 管理端项目条目（含聚合计数；列表与详情同构，详情多 sourceFiles） */
+export interface OpenProjectListItem {
+  id: string
+  slug: string
+  name: string
+  tagline: LocalizedText
+  description: LocalizedText
+  tags: string[]
+  platforms: string[]
+  license: string
+  repoUrl: string | null
+  status: OpenProjectStatus | string
+  featured: boolean
+  order: number
+  createdAt: string
+  updatedAt: string
+  releases: OpenReleaseItem[]
+  releaseCount: number
+  artifactCount: number
+  totalDownloads: number
+  latestVersion: string | null
+}
+
+/** 管理端项目详情（= 列表条目 + 源码文件） */
+export interface OpenProjectDetail extends OpenProjectListItem {
+  sourceFiles: OpenSourceFileItem[]
+}
+
+export interface OpenProjectsListData {
+  items: OpenProjectDetail[]
+}
+
+export interface OpenAdminOverviewData {
+  projects: { total: number; published: number; draft: number }
+  releases: { total: number; published: number }
+  artifacts: { total: number; totalBytes: number; totalDownloads: number }
+}
+
+/** 构建期公开态条目（cms/open/published；管理 id 等内部字段不出公开面） */
+export interface OpenPublishedProject {
+  slug: string
+  name: string
+  tagline: LocalizedText
+  description: LocalizedText
+  tags: string[]
+  platforms: string[]
+  license: string
+  repoUrl: string | null
+  featured: boolean
+  order: number
+  createdAt: string
+  updatedAt: string
+  totalDownloads: number
+  releases: Array<
+    Omit<OpenReleaseItem, 'id' | 'status'> & {
+      artifacts: Array<Omit<OpenArtifactItem, 'id' | 'createdAt' | 'downloadCount'>>
+    }
+  >
+  sourceFiles: Array<{ path: string; language: string; content: string; order: number }>
+}
+
+export interface OpenPublishedBundle {
+  projects: OpenPublishedProject[]
+  publishedAt: string
+}

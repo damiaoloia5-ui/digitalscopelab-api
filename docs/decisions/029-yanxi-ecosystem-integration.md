@@ -17,6 +17,7 @@ Mock）+ MySQL 8.4 / Redis / MinIO，四端（Web / Admin / Mobile / Desktop）�
 git 历史完整，staging 7 容器等价验证通过（STAGING_READY）。
 
 约束：
+
 1. 生产 A 机（1GB）承载现有生态已 ~950MB 贴顶，研析 JVM 栈无法并入；
 2. 用户拥有第二台服务器（4GB / 20GB+），资源充裕；
 3. 研析内容未达标（PUBLISHED 19 题 / 需求 408），铁律 12 要求未上线不露脸；

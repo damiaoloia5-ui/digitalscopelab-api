@@ -1,9 +1,8 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
-
 import { Router } from 'express'
 
 import { getEnv } from '../../config/env'
 import { AuthorizationError } from '../../lib/errors'
+import { isValidCmsReadToken } from '../../lib/cms-token'
 import { sendSuccess } from '../../lib/response'
 import { currentUser, requireAdmin } from '../../middleware/auth'
 import { validate } from '../../middleware/validate'
@@ -155,20 +154,8 @@ mainAdminRouter.get('/publish-records', async (_req, res, next) => {
 /** 构建期快照读取（令牌鉴权，供 main 仓 provider 构建拉取） */
 export const mainCmsPublicRouter = Router()
 
-/**
- * Token 比对（Phase 6.1）：sha256 摘要后 timingSafeEqual（等长摘要，长度不等
- * 天然安全）；轮换期双值（CURRENT + NEXT）任一命中即通过。
- */
-export function isValidCmsReadToken(provided: string, env: ReturnType<typeof getEnv>): boolean {
-  const candidates = [env.cmsReadToken, env.cmsReadTokenNext].filter(
-    (value): value is string => value !== null && value.length > 0,
-  )
-  const providedHash = createHash('sha256').update(provided, 'utf8').digest()
-  return candidates.some((candidate) => {
-    const expectedHash = createHash('sha256').update(candidate, 'utf8').digest()
-    return timingSafeEqual(providedHash, expectedHash)
-  })
-}
+// Phase 6.1 实现迁移至 lib/cms-token.ts（cms/open 复用同一约定）；此处重导出兼容既有引用
+export { isValidCmsReadToken }
 
 mainCmsPublicRouter.get('/published', async (req, res, next) => {
   try {

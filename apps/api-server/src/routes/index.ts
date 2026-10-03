@@ -19,6 +19,9 @@ import { mainAdminRouter, mainCmsPublicRouter } from '../modules/main-cms/main.r
 import { mainRebuildRouter } from '../modules/main-cms/main-rebuild.routes'
 import { createIntelligenceAdminRouter } from '../modules/intelligence/intelligence.routes'
 import { toolsAdminRouter } from '../modules/tools-analytics/tools-analytics.routes'
+import { openAdminRouter, openCmsPublicRouter } from '../modules/open/open.routes'
+import { openDownloadRouter } from '../modules/open/open-download.routes'
+import { openRebuildRouter } from '../modules/open/open-rebuild.routes'
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
@@ -231,6 +234,42 @@ apiV1Router.get('/', (_req, res) => {
         path: '/api/v1/cms/main/published',
         summary: '构建期快照读取（X-CMS-Token，main 仓 provider 消费）',
       },
+      {
+        method: 'GET/POST/PATCH/DELETE',
+        path: '/api/v1/admin/open/projects(/:id)',
+        summary: 'Open 开源台：项目 CRUD 与上下架（未配置 OPEN_DATABASE_URL 时 503）',
+      },
+      {
+        method: 'GET/POST/PATCH/DELETE',
+        path: '/api/v1/admin/open/(projects/:id/releases|releases/:id(/publish|/unpublish)|releases/:id/artifacts|artifacts/:id)',
+        summary: 'Open 开源台：版本管理与发行包上传/删除（multipart 流式 sha256）',
+      },
+      {
+        method: 'GET/POST/PATCH/DELETE',
+        path: '/api/v1/admin/open/(projects/:id/source-files|source-files/:id)',
+        summary: 'Open 开源台：源码文件（代码内容）管理',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/admin/open/rebuild',
+        summary: 'Open 开源台：手动触发前台重建 Webhook',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/open/dl/:slug/:version/:filename',
+        summary: 'Open 公开下载（匿名+限流+计数；生产 X-Accel-Redirect）',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/cms/open/published',
+        summary: 'Open 构建期公开态读取（X-CMS-Token，open 仓 provider 消费）',
+      },
+      {
+        path: '/api/v1/hooks/open/rebuild',
+        method: 'POST',
+        auth: 'HMAC（X-DSL-Timestamp/X-DSL-Signature；OPEN_REBUILD_SECRET 双值 + 防重放）',
+        summary: 'Open 前台重建触发接收端（ADR-030）',
+      },
       { method: 'POST', path: '/api/v1/analytics/events', summary: '批量上报使用事件（≤20/次）' },
     ],
   })
@@ -261,5 +300,10 @@ apiV1Router.use('/hooks/main', mainRebuildRouter)
 apiV1Router.use('/admin/intelligence', createIntelligenceAdminRouter())
 // Round-2 §11：Admin Tools 运营/分析（只读日聚合，LOCAL_SAMPLE/LIVE 诚实标记）
 apiV1Router.use('/admin/tools', toolsAdminRouter)
+// Open 开源台（ADR-030）：管理端 + 构建期公开态 + 匿名下载 + 重建接收端
+apiV1Router.use('/admin/open', openAdminRouter)
+apiV1Router.use('/cms/open', openCmsPublicRouter)
+apiV1Router.use('/open', openDownloadRouter)
+apiV1Router.use('/hooks/open', openRebuildRouter)
 apiV1Router.use('/media', mediaPublicRouter)
 apiV1Router.use('/analytics', analyticsRouter)

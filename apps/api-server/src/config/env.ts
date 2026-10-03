@@ -84,6 +84,19 @@ export interface EnvConfig {
   toolsAnalyticsSalt: string
   /** Tools 访问分析——数据源标记（local-sample / live） */
   toolsAnalyticsSource: 'local-sample' | 'live'
+  /* ---------------- Open 开源台（ADR-030，2026-10-03） ---------------- */
+  /** Open MySQL 连接串（dsl_open；未配置时 open 端点族 503，不影响主服务） */
+  openDatabaseUrl: string | null
+  /** Open 发布 Webhook（公开态变更后触发前台 SSG 重建；未配置时跳过触发） */
+  openPublishWebhookUrl: string | null
+  /** Webhook HMAC 签名密钥（配置 URL 时必须） */
+  openPublishWebhookSecret: string | null
+  /** Webhook 签名密钥轮换值（签名优先 NEXT；接收端双读） */
+  openPublishWebhookSecretNext: string | null
+  /** 下载端点 X-Accel-Redirect 模式（生产 nginx 部署置 true；开发/测试 sendFile） */
+  openDlXAccel: boolean
+  /** 单个发行包上传大小上限（MB；busboy limits 与之一致） */
+  openArtifactMaxMb: number
 }
 
 export class EnvValidationError extends Error {
@@ -168,6 +181,16 @@ const envSchema = z.object({
   MAIN_REBUILD_SECRET: z.string().optional(),
   MAIN_REBUILD_SECRET_NEXT: z.string().optional(),
   MAIN_REBUILD_COMMAND: z.string().optional(),
+  /* Open 开源台（ADR-030） */
+  OPEN_DATABASE_URL: z.string().optional(),
+  OPEN_PUBLISH_WEBHOOK_URL: z.string().optional(),
+  OPEN_PUBLISH_WEBHOOK_SECRET: z.string().optional(),
+  OPEN_PUBLISH_WEBHOOK_SECRET_NEXT: z.string().optional(),
+  OPEN_DL_X_ACCEL: booleanFlag(false),
+  OPEN_ARTIFACT_MAX_MB: z.coerce.number().int().min(1).max(2048).default(256),
+  OPEN_REBUILD_SECRET: z.string().optional(),
+  OPEN_REBUILD_SECRET_NEXT: z.string().optional(),
+  OPEN_REBUILD_COMMAND: z.string().optional(),
 })
 
 /**
@@ -274,6 +297,27 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     )
   }
 
+  // Open（ADR-030）：与 Main 完全同族的成对校验——仅设一半即 issue，
+  // 完全未配置 = 模块停用（open 端点 503 / 重建接收端 501），零行为变。
+  const openPublishUrl = (value.OPEN_PUBLISH_WEBHOOK_URL ?? '').trim()
+  const openPublishSecret = (value.OPEN_PUBLISH_WEBHOOK_SECRET ?? '').trim()
+  if (openPublishUrl.length > 0 && openPublishSecret.length === 0) {
+    issues.push('OPEN_PUBLISH_WEBHOOK_SECRET: 配置发布 Webhook 时必须提供签名密钥')
+  }
+  if (openPublishUrl.length > 0 && !/^https?:\/\//.test(openPublishUrl)) {
+    issues.push('OPEN_PUBLISH_WEBHOOK_URL: 必须为 http(s):// 起始的端点地址')
+  }
+  const openRebuildSecret = (value.OPEN_REBUILD_SECRET ?? '').trim()
+  const openRebuildCommand = (value.OPEN_REBUILD_COMMAND ?? '').trim()
+  if (
+    (openRebuildSecret.length > 0 || openRebuildCommand.length > 0) &&
+    (openRebuildSecret.length === 0 || openRebuildCommand.length === 0)
+  ) {
+    issues.push(
+      'OPEN_REBUILD_SECRET / OPEN_REBUILD_COMMAND: 需成对配置（仅设其一 = 接收端必然 501）',
+    )
+  }
+
   issues.push(...validateProviderConfiguration(raw))
 
   if (issues.length > 0) throw new EnvValidationError(issues)
@@ -315,6 +359,12 @@ export function parseAndValidateEnv(raw: Record<string, string | undefined>): En
     blogPublishWebhookSecretNext: value.BLOG_PUBLISH_WEBHOOK_SECRET_NEXT?.trim() || null,
     toolsAnalyticsSalt: value.TOOLS_ANALYTICS_SALT?.trim() || 'dsl-tools-analytics-dev-salt',
     toolsAnalyticsSource: value.TOOLS_ANALYTICS_SOURCE,
+    openDatabaseUrl: value.OPEN_DATABASE_URL?.trim() || null,
+    openPublishWebhookUrl: openPublishUrl.length > 0 ? openPublishUrl : null,
+    openPublishWebhookSecret: openPublishSecret.length > 0 ? openPublishSecret : null,
+    openPublishWebhookSecretNext: value.OPEN_PUBLISH_WEBHOOK_SECRET_NEXT?.trim() || null,
+    openDlXAccel: value.OPEN_DL_X_ACCEL,
+    openArtifactMaxMb: value.OPEN_ARTIFACT_MAX_MB,
   }
 }
 

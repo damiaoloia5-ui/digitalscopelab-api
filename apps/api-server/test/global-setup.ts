@@ -9,8 +9,9 @@ import { resolveMysqlTestUrl } from './mysql-test-url'
 /**
  * Vitest globalSetup：
  * - 为就绪探针测试准备独立的 SQLite 测试库（prisma db push）；
- * - 为 Blog CMS 写侧测试准备独立的 MySQL 测试库 dsl_blog_test / dsl_main_test
- *   （blog 镜像 schema / main schema db push；本机开发容器 3316）。
+ * - 为 Blog CMS 写侧测试准备独立的 MySQL 测试库 dsl_blog_test / dsl_main_test /
+ *   dsl_open_test（blog 镜像 schema / main schema / open schema db push；
+ *   本机开发容器 3316）。
  *
  * 稳定化（Phase 4）：schema 与目标库地址未变时跳过 db push——
  * 连续重跑测试不再反复对共享 MySQL 容器做 DDL 推送，
@@ -23,13 +24,15 @@ const apiServerDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const SQLITE_URL = () => process.env.DATABASE_URL ?? 'file:./data/test.db'
 const BLOG_URL = () => process.env.BLOG_DATABASE_URL ?? resolveMysqlTestUrl('dsl_blog_test')
 const MAIN_URL = () => process.env.MAIN_DATABASE_URL ?? resolveMysqlTestUrl('dsl_main_test')
+const OPEN_URL = () => process.env.OPEN_DATABASE_URL ?? resolveMysqlTestUrl('dsl_open_test')
 
 function fingerprint(): string {
-  const parts: string[] = [SQLITE_URL(), BLOG_URL(), MAIN_URL()]
+  const parts: string[] = [SQLITE_URL(), BLOG_URL(), MAIN_URL(), OPEN_URL()]
   for (const schema of [
     'prisma/schema.prisma',
     'prisma-blog/schema.prisma',
     'prisma-main/schema.prisma',
+    'prisma-open/schema.prisma',
   ]) {
     const text = readFileSync(path.join(apiServerDir, schema))
     parts.push(`${schema}:${createHash('sha256').update(text).digest('hex')}`)
@@ -67,6 +70,14 @@ export function setup(): void {
       cwd: apiServerDir,
       stdio: 'inherit',
       env: { ...process.env, MAIN_DATABASE_URL: MAIN_URL() },
+    },
+  )
+  execSync(
+    'npx prisma db push --skip-generate --accept-data-loss --schema prisma-open/schema.prisma',
+    {
+      cwd: apiServerDir,
+      stdio: 'inherit',
+      env: { ...process.env, OPEN_DATABASE_URL: OPEN_URL() },
     },
   )
 

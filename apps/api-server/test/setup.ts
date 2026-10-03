@@ -16,3 +16,6 @@ process.env.BLOG_DATABASE_URL =
 // Main CMS 测试库（同容器）
 process.env.MAIN_DATABASE_URL =
   process.env.MAIN_DATABASE_URL ?? resolveMysqlTestUrl('dsl_main_test')
+// Open 开源台测试库（同容器；ADR-030）
+process.env.OPEN_DATABASE_URL =
+  process.env.OPEN_DATABASE_URL ?? resolveMysqlTestUrl('dsl_open_test')

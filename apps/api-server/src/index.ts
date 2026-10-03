@@ -11,6 +11,7 @@ async function main(): Promise<void> {
   const { disconnectPrisma } = await import('./lib/prisma')
   const { disconnectBlogPrisma } = await import('./modules/blog/blog.client')
   const { disconnectMainPrisma } = await import('./modules/main-cms/main.client')
+  const { disconnectOpenPrisma } = await import('./modules/open/open.client')
   const { registerGracefulShutdown } = await import('./lib/shutdown')
   const { applySqlitePragmas } = await import('./scripts/maintenance')
 
@@ -36,6 +37,7 @@ async function main(): Promise<void> {
       await disconnectPrisma()
       await disconnectBlogPrisma()
       await disconnectMainPrisma()
+      await disconnectOpenPrisma()
     },
     logger,
   })
