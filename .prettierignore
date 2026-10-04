@@ -4,3 +4,5 @@ coverage
 pnpm-lock.yaml
 apps/api-server/prisma/data
 *.db
+# nginx include 片段是部署配置而非代码——prettier 会按散文重排破坏语义
+deploy/nginx/**/*.inc
