@@ -27,7 +27,15 @@ function freshBody(): string {
 
 function app(): express.Express {
   const server = express()
-  // 接收端路由自带 text 中间件；外层不再挂 json，保持与挂载语义一致
+  // 对齐生产拓扑（app.ts）：全局 json 先行（verify 捕获 rawBody），路由级
+  // text 兜底——历史上裸挂导致 application/json 场景漏测（生产 401 根因）
+  server.use(
+    express.json({
+      verify: (req, _res, buf) => {
+        req.rawBody = buf.toString('utf8')
+      },
+    }),
+  )
   server.use('/hooks/main', mainRebuildRouter)
   return server
 }
@@ -143,5 +151,20 @@ describe('POST /api/v1/hooks/main/rebuild', () => {
   it('GET → 405', async () => {
     const res = await request(app()).get('/hooks/main/rebuild')
     expect(res.status).toBe(405)
+  })
+
+  it('生产拓扑回归：全局 json 在前 + application/json 仍验签通过（rawBody 捕获）', async () => {
+    vi.stubEnv('MAIN_REBUILD_SECRET', CURRENT)
+    vi.stubEnv('MAIN_REBUILD_SECRET_NEXT', '')
+    vi.stubEnv('MAIN_REBUILD_COMMAND', OK_CMD)
+    const ts = Math.floor(Date.now() / 1000)
+    const body = freshBody()
+    const res = await request(app())
+      .post('/hooks/main/rebuild')
+      .set('x-dsl-timestamp', String(ts))
+      .set('x-dsl-signature', sign(CURRENT, ts, body))
+      .set('content-type', 'application/json')
+      .send(JSON.parse(body))
+    expect(res.status).toBe(200)
   })
 })

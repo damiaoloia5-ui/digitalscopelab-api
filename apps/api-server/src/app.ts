@@ -28,7 +28,17 @@ export function createApp(): Express {
   app.use(helmet())
   app.use(cors(buildCorsOptions(env.corsOrigins)))
   app.use(createApiRateLimiter({ windowMs: env.rateLimitWindowMs, max: env.rateLimitMax }))
-  app.use(express.json({ limit: env.bodyLimit }))
+  // verify 捕获原始字节：HMAC webhook（main/open rebuild）按原始 body 签名——
+  // 路由级 express.text 无法重读已被 json 消费的流（body-parser _body 守卫），
+  // 2026-10-04 生产实测 application/json 恒 401 的根因。
+  app.use(
+    express.json({
+      limit: env.bodyLimit,
+      verify: (req, _res, buf) => {
+        req.rawBody = buf.toString('utf8')
+      },
+    }),
+  )
   app.use(requestLogger())
   app.use(runtimeGuard())
 

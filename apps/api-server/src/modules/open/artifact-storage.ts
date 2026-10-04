@@ -29,10 +29,14 @@ function mediaRoot(): string {
   return path.resolve(getEnv().mediaDir)
 }
 
-/** storageKey → 绝对路径（含路径穿越纵深校验：解析结果必须仍在 open 根内） */
+/** storageKey → 绝对路径（含路径穿越纵深校验：解析结果必须仍在 open 根内）。
+ * storageKey 自带 open/ 前缀（buildStorageKey），故基准=mediaRoot 而非
+ * mediaRoot/open——否则磁盘落在 media/open/open/…，与 nginx /_open_dl/ alias
+ * 及 X-Accel 剥离前缀错位（2026-10-04 生产首验发现：api 自存自取自洽、
+ * 测试未暴露，经 nginx 的 /dl/ 404）。 */
 export function artifactAbsolutePath(storageKey: string): string {
   const openRoot = path.join(mediaRoot(), 'open')
-  const absolute = path.resolve(openRoot, storageKey)
+  const absolute = path.resolve(mediaRoot(), storageKey)
   if (!absolute.startsWith(openRoot + path.sep)) {
     throw new ValidationError('storageKey 非法（越出 open 存储根）')
   }

@@ -82,7 +82,8 @@ mainRebuildRouter.post('/rebuild', async (req, res) => {
 
   const timestamp = String(req.get('x-dsl-timestamp') ?? '')
   const signature = String(req.get('x-dsl-signature') ?? '')
-  const rawBody = typeof req.body === 'string' ? req.body : ''
+  // 优先取全局 json verify 捕获的原始字节（与 open-rebuild 同修复，2026-10-04）
+  const rawBody = req.rawBody ?? (typeof req.body === 'string' ? req.body : '')
 
   pruneSeen()
   const replayKey = `${timestamp}:${signature}`

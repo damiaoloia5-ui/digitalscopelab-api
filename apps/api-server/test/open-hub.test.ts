@@ -8,7 +8,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
 import { getOpenPrisma } from '../src/modules/open/open.client'
-import { buildStorageKey } from '../src/modules/open/artifact-storage'
+import { buildStorageKey, artifactAbsolutePath } from '../src/modules/open/artifact-storage'
 import { loginAndGetCookie, resetPlatformDatabase } from './helpers'
 
 /**
@@ -206,6 +206,14 @@ describe('Open 管理端：版本与发行包', () => {
     expect(buildStorageKey('demo-tool', '1.0.0', 'demo-tool-1.0.0.zip')).toBe(
       'open/demo-tool/1.0.0/demo-tool-1.0.0.zip',
     )
+
+    // 磁盘布局契约：storageKey 自带 open/ 前缀——绝对路径只允许一层 open/
+    //（曾因双层 open/open 与 nginx /_open_dl/ alias 错位致生产 /dl/ 404）
+    const absolute = artifactAbsolutePath('open/demo-tool/1.0.0/demo-tool-1.0.0.zip')
+    expect(absolute).toBe(
+      path.resolve('data/media/open/demo-tool/1.0.0/demo-tool-1.0.0.zip'),
+    )
+    expect(absolute).not.toContain(`open${path.sep}open${path.sep}`)
   })
 })
 

@@ -79,7 +79,9 @@ openRebuildRouter.post('/rebuild', async (req, res) => {
 
   const timestamp = String(req.get('x-dsl-timestamp') ?? '')
   const signature = String(req.get('x-dsl-signature') ?? '')
-  const rawBody = typeof req.body === 'string' ? req.body : ''
+  // 优先取全局 json verify 捕获的原始字节：Content-Type=application/json 时
+  // 流已被消费，路由级 text 拿不到（生产 401 根因，2026-10-04 修复）
+  const rawBody = req.rawBody ?? (typeof req.body === 'string' ? req.body : '')
 
   pruneSeen()
   const replayKey = `${timestamp}:${signature}`
