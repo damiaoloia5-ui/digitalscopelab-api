@@ -332,10 +332,15 @@ export class SqlParser {
 
   /* ---------------- 方言兼容语句（SQL-COMPAT） ---------------- */
 
-  /** DROP TABLE/DATABASE [IF EXISTS]：清理性语句，对 ER 无影响 → info 跳过 */
+  /** DROP TABLE/DATABASE/SCHEMA [IF EXISTS]：清理性语句，对 ER 无影响 → info 跳过；
+   *  DROP INDEX（SQL-COMPAT-01）走专用分支：真正删除对应索引约束。 */
   private parseDropStatement(): void {
     const startToken = this.next() // DROP
     const objectType = this.peek().upper
+    if (objectType === 'INDEX') {
+      this.parseDropIndex(startToken)
+      return
+    }
     if (objectType === 'TABLE' || objectType === 'DATABASE' || objectType === 'SCHEMA') {
       this.next()
     }
@@ -353,6 +358,93 @@ export class SqlParser {
       severity: 'info',
       category: 'dump-directive',
     })
+  }
+
+  /**
+   * DROP INDEX（SQL-COMPAT-01）：
+   * - MySQL：DROP INDEX <name> ON <table>——按名删除既有 index/unique 约束；
+   * - PG：DROP INDEX [IF EXISTS] <name>（无 ON）——全表按名查找删除；
+   * - 找不到目标（表/索引不存在）→ warning / schema-gap，不冒充成功。
+   */
+  private parseDropIndex(startToken: Token): void {
+    this.next() // INDEX
+    if (this.peek().upper === 'IF') {
+      this.next()
+      this.expectIdent('EXISTS')
+    }
+    const nameToken = this.peek()
+    if (nameToken.type !== 'ident') {
+      this.recoverToStatementEnd()
+      this.issues.push({
+        message: 'DROP INDEX 后缺少索引名，已跳过',
+        messageKey: 'sql.issueDropIndexNotFound',
+        params: { name: '' },
+        line: startToken.line,
+        column: startToken.column,
+        severity: 'warning',
+        category: 'schema-gap',
+      })
+      return
+    }
+    const name = this.next().value
+
+    const warnMissing = (message: string, params: Record<string, string>): void => {
+      this.issues.push({
+        message,
+        messageKey: 'sql.issueDropIndexNotFound',
+        params,
+        line: startToken.line,
+        column: startToken.column,
+        severity: 'warning',
+        category: 'schema-gap',
+      })
+    }
+
+    if (this.peek().upper === 'ON') {
+      this.next()
+      const qualified = this.readQualifiedName()
+      this.recoverToStatementEnd()
+      if (qualified === null) {
+        warnMissing(`DROP INDEX ${name}：缺少表名，已跳过`, { name })
+        return
+      }
+      const table = qualified.split('.').pop() ?? qualified
+      const statement = this.statementsByName.get(table)
+      if (statement === undefined) {
+        this.issues.push({
+          message: `DROP INDEX ${name} 指向未定义的表 ${table}，已跳过`,
+          messageKey: 'sql.issueDropIndexNoTable',
+          params: { name, table },
+          line: startToken.line,
+          column: startToken.column,
+          severity: 'warning',
+          category: 'schema-gap',
+        })
+        return
+      }
+      if (!this.removeIndexConstraint(statement, name)) {
+        warnMissing(`DROP INDEX ${name}：表 ${table} 上未找到该索引，已跳过`, { name })
+      }
+      return
+    }
+
+    // PG 形态（无 ON）：跨表按名查找（首个匹配即删除——索引名在 schema 内唯一）
+    this.recoverToStatementEnd()
+    for (const statement of this.statements) {
+      if (this.removeIndexConstraint(statement, name)) return
+    }
+    warnMissing(`DROP INDEX ${name}：未找到对应索引，已跳过`, { name })
+  }
+
+  /** 从表约束中按名删除 index/unique 约束（返回是否删除） */
+  private removeIndexConstraint(statement: CreateTableStatementAst, name: string): boolean {
+    const index = statement.constraints.findIndex(
+      (constraint) =>
+        (constraint.kind === 'index' || constraint.kind === 'unique') && constraint.name === name,
+    )
+    if (index < 0) return false
+    statement.constraints.splice(index, 1)
+    return true
   }
 
   /** COMMENT ON TABLE t IS '…' / COMMENT ON COLUMN t.c IS '…'（PG/Oracle）→ 挂注释 */
@@ -641,36 +733,30 @@ export class SqlParser {
       })
     }
 
-    // ALTER TABLE ... DROP：清理性（列/索引/约束移除按现状基线不回放）→ info 跳过
+    // ALTER TABLE ... DROP（SQL-COMPAT-01）：DROP [COLUMN] c 真正删除列并清理引用它的
+    // 约束；DROP INDEX/KEY name 删除索引；其余 DROP 形态（PRIMARY/FOREIGN KEY 等）info 跳过
     if (this.peek().upper === 'DROP') {
-      this.recoverToStatementEnd()
-      this.issues.push({
-        message: `已跳过 ALTER TABLE ${table} DROP 子句（不影响既有实体提取）`,
-        messageKey: 'sql.issueAlterDropSkipped',
-        params: { table },
-        line: startToken.line,
-        column: startToken.column,
-        severity: 'info',
-        category: 'dump-directive',
-      })
+      this.parseAlterDropClause(startToken, table, statement)
       return
     }
 
-    // ALTER TABLE ... MODIFY/COLUMN 修改（PG: ALTER COLUMN x TYPE ...；MySQL: MODIFY [COLUMN] coldef）
+    // ALTER TABLE ... MODIFY/ALTER COLUMN 修改（PG: ALTER COLUMN x TYPE ... / SET ... / DROP ...；
+    // MySQL: MODIFY [COLUMN] coldef）——SQL-COMPAT-01：新定义整体生效（注释未提及时沿用）
     if (this.peek().upper === 'MODIFY' || this.peek().upper === 'ALTER') {
       this.next() // MODIFY / ALTER
       if (this.peek().upper === 'COLUMN') this.next()
       const name = this.readIdentifier('列名')
-      // PG 形态：ALTER COLUMN x TYPE varchar(50) / SET NOT NULL / SET DEFAULT ...
+      // PG 形态：ALTER COLUMN x TYPE varchar(50) / SET NOT NULL / SET DEFAULT ... / DROP NOT NULL
       if (this.peek().upper === 'TYPE') this.next()
       if (this.peek().upper === 'SET' || this.peek().upper === 'DROP') {
+        const patch = this.parseColumnAlterAction()
         this.recoverToStatementEnd()
-        this.applyModifyColumn(statement, name, null)
+        this.applyColumnAlterPatch(statement, name, patch, startToken)
         return
       }
       const updated = this.parseColumnDefinitionFromName(name)
       this.recoverToStatementEnd()
-      this.applyModifyColumn(statement, name, updated)
+      this.applyModifyColumn(statement, name, updated, startToken)
       return
     }
 
@@ -686,6 +772,14 @@ export class SqlParser {
       if (index >= 0) {
         updated.comment ??= statement.columns[index]?.comment
         statement.columns[index] = updated
+        // 重命名传播：表级约束中的旧列名同步改写（MySQL 列改名后 FK/索引引用跟随）
+        if (oldName !== newName) {
+          for (const constraint of statement.constraints) {
+            constraint.columns = constraint.columns.map((column) =>
+              column === oldName ? newName : column,
+            )
+          }
+        }
       } else {
         statement.columns.push(updated)
       }
@@ -785,13 +879,13 @@ export class SqlParser {
       this.peek().upper === 'KEY' ||
       this.peek().upper === 'INDEX'
     ) {
-      // ADD FOREIGN KEY / ADD KEY(普通索引跳过)
+      // ADD FOREIGN KEY / ADD KEY(普通索引)/ ADD INDEX——索引名保留（DROP INDEX 按名对账）
       if (this.peek().upper === 'KEY' || this.peek().upper === 'INDEX') {
         this.next()
-        this.maybeIndexName()
+        const name = this.maybeIndexName() ?? explicitName
         const columns = this.readColumnList()
         this.skipIndexOptions()
-        statement.constraints.push({ kind: 'index', columns })
+        statement.constraints.push({ kind: 'index', name, columns })
         return
       }
       this.next() // FOREIGN
@@ -839,19 +933,172 @@ export class SqlParser {
     return this.continueColumnOptions(column)
   }
 
-  /** MODIFY 应用：更新类型/可空性等，保留未变更字段（如注释/PK） */
+  /**
+   * ALTER TABLE ... DROP 子句分发（SQL-COMPAT-01）：
+   * - DROP [COLUMN] <col>：删除列；引用该列的索引类约束剔除该列（空则整条删除），
+   *   含该列的外键整条删除（外键不能悬空引用不存在的列）；
+   * - DROP INDEX/KEY <name>：按名删除 index/unique 约束；
+   * - DROP PRIMARY KEY / FOREIGN KEY / CONSTRAINT / CHECK：暂不支持 → info 跳过（不冒充成功）。
+   */
+  private parseAlterDropClause(
+    startToken: Token,
+    table: string,
+    statement: CreateTableStatementAst,
+  ): void {
+    this.next() // DROP
+    const clause = this.peek().upper
+
+    if (clause === 'INDEX' || clause === 'KEY') {
+      this.next()
+      const name = this.readIdentifier('索引名')
+      this.recoverToStatementEnd()
+      if (!this.removeIndexConstraint(statement, name)) {
+        this.issues.push({
+          message: `ALTER TABLE ${table}：索引 ${name} 不存在，DROP INDEX 未生效`,
+          messageKey: 'sql.issueAlterDropIndexMissing',
+          params: { table, name },
+          line: startToken.line,
+          column: startToken.column,
+          severity: 'warning',
+          category: 'schema-gap',
+        })
+      }
+      return
+    }
+
+    const isColumnForm =
+      clause === 'COLUMN' ||
+      (clause !== 'PRIMARY' &&
+        clause !== 'FOREIGN' &&
+        clause !== 'CONSTRAINT' &&
+        clause !== 'CHECK' &&
+        clause !== 'EXCLUDE')
+    if (isColumnForm && this.peek().type === 'ident') {
+      if (clause === 'COLUMN') this.next()
+      const name = this.readIdentifier('列名')
+      this.recoverToStatementEnd()
+      const index = statement.columns.findIndex((item) => item.name === name)
+      if (index < 0) {
+        this.issues.push({
+          message: `ALTER TABLE ${table}：列 ${name} 不存在，DROP COLUMN 未生效`,
+          messageKey: 'sql.issueAlterColumnMissing',
+          params: { table, column: name },
+          line: startToken.line,
+          column: startToken.column,
+          severity: 'warning',
+          category: 'schema-gap',
+        })
+        return
+      }
+      statement.columns.splice(index, 1)
+      const kept: TableConstraintAst[] = []
+      for (const constraint of statement.constraints) {
+        if (constraint.kind === 'foreignKey') {
+          // 含该列的外键整条删除（外键不能悬空引用不存在的列）
+          if (!constraint.columns.includes(name)) kept.push(constraint)
+          continue
+        }
+        if (
+          constraint.kind === 'primaryKey' ||
+          constraint.kind === 'unique' ||
+          constraint.kind === 'index'
+        ) {
+          const remaining = constraint.columns.filter((column) => column !== name)
+          if (remaining.length > 0) kept.push({ ...constraint, columns: remaining })
+          continue
+        }
+        kept.push(constraint)
+      }
+      statement.constraints = kept
+      return
+    }
+
+    // 其余 DROP 形态：info 跳过（清理性子句，不回放）
+    this.recoverToStatementEnd()
+    this.issues.push({
+      message: `已跳过 ALTER TABLE ${table} 的 DROP ${clause} 子句（暂不支持，不影响既有实体提取）`,
+      messageKey: 'sql.issueAlterDropSkipped',
+      params: { table, clause },
+      line: startToken.line,
+      column: startToken.column,
+      severity: 'info',
+      category: 'dump-directive',
+    })
+  }
+
+  /** PG 列级 ALTER 动作：SET NOT NULL / SET DEFAULT v / DROP NOT NULL / DROP DEFAULT */
+  private parseColumnAlterAction():
+    { nullable: boolean } | { defaultValue: ColumnDefinitionAst['defaultValue'] } {
+    const isSet = this.next().upper === 'SET' // 消费 SET / DROP
+    const keyword = this.next().upper
+    if (isSet && keyword === 'NOT') {
+      this.expectIdent('NULL')
+      return { nullable: false }
+    }
+    if (isSet && keyword === 'DEFAULT') {
+      return { defaultValue: this.parseDefaultValue() }
+    }
+    if (!isSet && keyword === 'NOT') {
+      this.expectIdent('NULL')
+      return { nullable: true }
+    }
+    if (!isSet && keyword === 'DEFAULT') {
+      return { defaultValue: undefined }
+    }
+    throw new ParseError(this.prev(), '期望 SET/DROP 后跟 NOT NULL 或 DEFAULT', {
+      messageKey: 'sql.issueAlterAction',
+    })
+  }
+
+  /** PG 列级动作应用（列不存在 → warning / schema-gap） */
+  private applyColumnAlterPatch(
+    statement: CreateTableStatementAst,
+    name: string,
+    patch: ReturnType<SqlParser['parseColumnAlterAction']>,
+    startToken: Token,
+  ): void {
+    const target = statement.columns.find((item) => item.name === name)
+    if (target === undefined) {
+      this.issues.push({
+        message: `ALTER TABLE ${statement.table}：列 ${name} 不存在，ALTER COLUMN 未生效`,
+        messageKey: 'sql.issueAlterColumnMissing',
+        params: { table: statement.table, column: name },
+        line: startToken.line,
+        column: startToken.column,
+        severity: 'warning',
+        category: 'schema-gap',
+      })
+      return
+    }
+    if ('nullable' in patch) target.nullable = patch.nullable
+    else target.defaultValue = patch.defaultValue
+  }
+
+  /**
+   * MODIFY 应用（SQL-COMPAT-01）：MySQL 语义——新定义整体替换旧列
+   * （类型/约束/默认值全以新定义为准），仅注释在新定义未提及时沿用（0.13 既定行为）。
+   */
   private applyModifyColumn(
     statement: CreateTableStatementAst,
     name: string,
-    updated: ColumnDefinitionAst | null,
+    updated: ColumnDefinitionAst,
+    startToken: Token,
   ): void {
-    const target = statement.columns.find((item) => item.name === name)
-    if (target === undefined) return
-    if (updated === null) return
-    target.type = updated.type
-    target.nullable = updated.nullable
-    target.defaultValue = updated.defaultValue ?? target.defaultValue
-    target.comment = updated.comment ?? target.comment
+    const index = statement.columns.findIndex((item) => item.name === name)
+    if (index < 0) {
+      this.issues.push({
+        message: `ALTER TABLE ${statement.table}：列 ${name} 不存在，MODIFY 未生效`,
+        messageKey: 'sql.issueAlterColumnMissing',
+        params: { table: statement.table, column: name },
+        line: startToken.line,
+        column: startToken.column,
+        severity: 'warning',
+        category: 'schema-gap',
+      })
+      return
+    }
+    updated.comment ??= statement.columns[index]?.comment
+    statement.columns[index] = updated
   }
 
   /* ---------------- 列定义 ---------------- */
@@ -994,6 +1241,16 @@ export class SqlParser {
             this.next()
             this.skipParenthesized()
             if (this.peek().upper === 'STORED' || this.peek().upper === 'VIRTUAL') this.next()
+            continue
+          }
+          case 'FIRST': {
+            // ALTER 列位置（MODIFY/CHANGE ... FIRST）：位置语义不回放，消费即可
+            this.next()
+            continue
+          }
+          case 'AFTER': {
+            this.next()
+            this.next() // 参照列名
             continue
           }
           case 'COLUMN_FORMAT':

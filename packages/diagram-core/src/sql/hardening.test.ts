@@ -90,15 +90,14 @@ describe('ALTER TABLE ADD 支持', () => {
     expect(result.issues[0]?.message).toContain('找不到对应的 CREATE TABLE')
   })
 
-  it('ALTER DROP 子句 info 跳过且不吞表（SQL-COMPAT 语义升级）', () => {
+  it('ALTER DROP COLUMN 真正删除列（SQL-COMPAT-01 语义升级），不产生噪声', () => {
     const result = parseSql(`
-      CREATE TABLE t (id INT);
-      ALTER TABLE t DROP COLUMN id;
+      CREATE TABLE t (id INT, memo VARCHAR(50));
+      ALTER TABLE t DROP COLUMN memo;
     `)
     expect(result.statements).toHaveLength(1)
-    expect(result.issues.some((issue) => issue.messageKey === 'sql.issueAlterDropSkipped')).toBe(
-      true,
-    )
+    expect(result.statements[0]?.columns.map((column) => column.name)).toEqual(['id'])
+    expect(result.issues).toEqual([])
   })
 })
 
