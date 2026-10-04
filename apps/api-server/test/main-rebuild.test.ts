@@ -32,7 +32,7 @@ function app(): express.Express {
   server.use(
     express.json({
       verify: (req, _res, buf) => {
-        req.rawBody = buf.toString('utf8')
+        ;(req as { rawBody?: string }).rawBody = buf.toString('utf8')
       },
     }),
   )

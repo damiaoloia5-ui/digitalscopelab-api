@@ -1,10 +1,13 @@
 import { prisma } from '../../lib/prisma'
-import { LOGIN_LOCK_MS, LOGIN_LOCK_THRESHOLD } from './auth.policy'
+import { CAPTCHA_THRESHOLD, LOGIN_LOCK_MS, LOGIN_LOCK_THRESHOLD } from './auth.policy'
 
 /**
  * 密码登录暴力破解防护（Phase 6.1 升级：进程内 Map → SQLite 持久化）。
  *
- * - 双维度：账号（PHONE:<手机号>）与来源 IP（IP:<地址>）各自计数，任一锁定即拒绝；
+ * - 双维度：账号（PHONE:<手机号> / USERNAME:<用户名>）与来源 IP（IP:<地址>）各自计数，
+ *   任一锁定即拒绝；
+ * - AUTH-V2 A2：连续失败 ≥ CAPTCHA_THRESHOLD（3）→ captchaRequired=true，
+ *   由路由层强制图形验证码；达到 LOGIN_LOCK_THRESHOLD（10）→ 锁定；
  * - 指数退避：连续锁定 streak 递增，lockMs * 2^(streak-1)，封顶 LOCK_MAX_MS；
  * - 重启安全：计数在库，进程重启不清零；
  * - 不永久锁死：成功登录 reset 双维度记录；锁定自然过期后可重试（防 DoS 账号）。
@@ -17,7 +20,12 @@ export interface PersistentLoginGuardOptions {
   now?: () => number
 }
 
-export type LoginGuardResult = { allowed: true } | { allowed: false; retryAfterSeconds: number }
+export type LoginGuardResult = {
+  allowed: boolean
+  retryAfterSeconds: number
+  /** 双维度最大连续失败 ≥ 阈值：登录请求必须附带有效图形验证码 */
+  captchaRequired: boolean
+}
 
 /** 指数退避封顶：24h（超过即长期封禁面，靠人工/限流兜底） */
 const LOCK_MAX_MS = 24 * 60 * 60_000
@@ -63,7 +71,7 @@ export class PersistentLoginGuard {
     })
   }
 
-  /** 任一维度锁定即拒绝；返回最长剩余等待 */
+  /** 任一维度锁定即拒绝（返回最长剩余等待）；并计算双维度最大失败数判定图形码要求 */
   async check(phone: string, ip: string | null): Promise<LoginGuardResult> {
     const subjects: Array<['PHONE' | 'IP', string]> = [
       ['PHONE', PersistentLoginGuard.phoneSubject(phone)],
@@ -71,18 +79,23 @@ export class PersistentLoginGuard {
     if (ip !== null && ip.length > 0) subjects.push(['IP', PersistentLoginGuard.ipSubject(ip)])
 
     let worstRetry = 0
+    let maxFailures = 0
     const nowMs = this.now()
     for (const [type, subject] of subjects) {
       const row = await this.readRow(type, subject)
-      if (row?.lockedUntil !== null && row !== null) {
-        const remain = row.lockedUntil.getTime() - nowMs
-        if (remain > 0) worstRetry = Math.max(worstRetry, remain)
+      if (row !== null) {
+        maxFailures = Math.max(maxFailures, row.failures)
+        if (row.lockedUntil !== null) {
+          const remain = row.lockedUntil.getTime() - nowMs
+          if (remain > 0) worstRetry = Math.max(worstRetry, remain)
+        }
       }
     }
-    if (worstRetry > 0) {
-      return { allowed: false, retryAfterSeconds: Math.ceil(worstRetry / 1000) }
+    return {
+      allowed: worstRetry <= 0,
+      retryAfterSeconds: worstRetry > 0 ? Math.ceil(worstRetry / 1000) : 0,
+      captchaRequired: maxFailures >= CAPTCHA_THRESHOLD,
     }
-    return { allowed: true }
   }
 
   async recordFailure(phone: string, ip: string | null): Promise<void> {

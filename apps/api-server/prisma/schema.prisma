@@ -17,17 +17,18 @@ datasource db {
 
 /// 账户主体（唯一用户实体）。登录身份见 AuthIdentity（ADR-003）。
 model User {
-  id          String         @id @default(cuid())
-  displayName String?
+  id             String          @id @default(cuid())
+  displayName    String?
   /// USER | ADMIN（应用层 UserRole）
-  role        String         @default("USER")
+  role           String          @default("USER")
   /// ACTIVE | BANNED
-  status      String         @default("ACTIVE")
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
-  identities  AuthIdentity[]
-  sessions    Session[]
-  projects    Project[]
+  status         String          @default("ACTIVE")
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  identities     AuthIdentity[]
+  sessions       Session[]
+  projects       Project[]
+  trustedDevices TrustedDevice[]
 }
 
 /// 登录身份：手机号 / 微信 / 邮箱，N:1 挂在 User 下，(provider, identifier) 唯一。
@@ -134,6 +135,36 @@ model LoginAttempt {
   lastFailureAt DateTime  @default(now())
 
   @@unique([subjectType, subject])
+}
+
+/// 图形验证码挑战（AUTH-V2 A2）：答案 sha256+PEPPER 哈希一次性；3 次登录失败后强制
+model CaptchaChallenge {
+  id         String    @id @default(cuid())
+  answerHash String
+  requestIp  String?
+  expiresAt  DateTime
+  consumedAt DateTime?
+  attempts   Int       @default(0)
+  createdAt  DateTime  @default(now())
+
+  @@index([requestIp, createdAt])
+  @@index([expiresAt])
+}
+
+/// 受信设备（AUTH-V2 A5/C1）：后台陌生设备二次验证通过后登记（5 台上限/90 天淘汰）
+model TrustedDevice {
+  id         String   @id @default(cuid())
+  userId     String
+  /// 随机设备令牌哈希（Cookie 携带原始值）
+  tokenHash  String   @unique
+  userAgent  String?
+  lastSeenAt DateTime @default(now())
+  /// 信任过期时间（90 天）
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
 }
 
 /// 管理员操作审计（P10；Phase 2 起增加 product 维度，历史行回填 platform）

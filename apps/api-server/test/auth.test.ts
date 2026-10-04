@@ -156,7 +156,7 @@ describe('密码设置与密码登录', () => {
     expect(me.body.data.identities[0].identifier).toBe('139****6666')
   })
 
-  it('错误密码返回 401，连续 5 次后锁定', async () => {
+  it('错误密码返回 401：≥3 次先触发图形码，连续 10 次后锁定（AUTH-V2 策略）', async () => {
     const lockPhone = '13900008888'
     const cookie = await loginAndGetCookie(app, lockPhone)
     await request(app).post('/api/v1/auth/sms/send').send({ phone: lockPhone })
@@ -165,12 +165,28 @@ describe('密码设置与密码登录', () => {
       .set('Cookie', cookie)
       .send({ newPassword: testPassword, smsCode: await getLatestCode(lockPhone) })
 
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const wrong = await request(app)
+    let captchaRequired = false
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      let wrong = await request(app)
         .post('/api/v1/auth/password/login')
         .send({ phone: lockPhone, password: testPasswordWrong })
+      if (wrong.status === 400 && wrong.body.error.code === 'CAPTCHA_REQUIRED') {
+        captchaRequired = true
+        const captcha = await request(app).post('/api/v1/auth/captcha')
+        wrong = await request(app)
+          .post('/api/v1/auth/password/login')
+          .send({
+            phone: lockPhone,
+            password: testPasswordWrong,
+            captcha: {
+              id: captcha.body.data.id,
+              answer: captcha.body.data.devAnswer,
+            },
+          })
+      }
       expect(wrong.status).toBe(401)
     }
+    expect(captchaRequired).toBe(true)
 
     const locked = await request(app)
       .post('/api/v1/auth/password/login')

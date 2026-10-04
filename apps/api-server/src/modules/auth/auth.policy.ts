@@ -14,8 +14,16 @@ export const TARGET_DAILY_LIMIT = 10
 export const IP_HOURLY_LIMIT = 20
 /** 单条验证码最大尝试次数 */
 export const CODE_MAX_ATTEMPTS = 5
-/** 密码连续失败锁定阈值 */
-export const LOGIN_LOCK_THRESHOLD = 5
+/** 连续失败几次后要求图形验证码（AUTH-V2 A2：3 错出码 / 10 错锁定） */
+export const CAPTCHA_THRESHOLD = 3
+/** 图形验证码有效期（秒） */
+export const CAPTCHA_TTL_SECONDS = 3 * 60
+/** 单个图形验证码挑战最大尝试次数 */
+export const CAPTCHA_MAX_ATTEMPTS = 3
+/** 同一 IP 1 小时内最大图形验证码挑战数 */
+export const CAPTCHA_IP_HOURLY_LIMIT = 30
+/** 密码连续失败锁定阈值（AUTH-V2：从 5 调至 10，3 错起由图形码拦截爆破） */
+export const LOGIN_LOCK_THRESHOLD = 10
 /** 密码连续失败锁定时长（毫秒） */
 export const LOGIN_LOCK_MS = 15 * 60_000
 

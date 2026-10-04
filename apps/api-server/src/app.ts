@@ -35,7 +35,9 @@ export function createApp(): Express {
     express.json({
       limit: env.bodyLimit,
       verify: (req, _res, buf) => {
-        req.rawBody = buf.toString('utf8')
+        // body-parser 将 req 类型化为 http.IncomingMessage（版本间不稳定），
+        // 扩展属性挂在对象上即可，断言避免依赖 @types 具体版本
+        ;(req as { rawBody?: string }).rawBody = buf.toString('utf8')
       },
     }),
   )

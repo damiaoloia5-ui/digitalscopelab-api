@@ -180,3 +180,55 @@ describe('用户名登录 /auth/username/login', () => {
     expect(adminLogin.body.data.user.role).toBe('ADMIN')
   })
 })
+
+describe('AUTH-V2 A3：USERNAME 用户设置/修改密码（PUT /auth/password）', () => {
+  const testPassword = process.env.DSL_TEST_PASSWORD ?? 'Passw0rd123'
+  const testPasswordNext = process.env.DSL_TEST_PASSWORD_NEXT ?? 'Fresh12345'
+  const testPasswordWrong = process.env.DSL_TEST_PASSWORD_WRONG ?? 'NotTheOld1'
+
+  it('当前密码验证通过后替换；旧密码失效、新密码可登录', async () => {
+    const reg = await request(app)
+      .post('/api/v1/auth/username/register')
+      .send({ username: 'alice_dev', password: testPassword })
+    const cookie = reg.headers['set-cookie']?.[0] ?? ''
+
+    const change = await request(app)
+      .put('/api/v1/auth/password')
+      .set('Cookie', cookie)
+      .send({ currentPassword: testPassword, newPassword: testPasswordNext })
+    expect(change.status).toBe(200)
+
+    const oldLogin = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({ username: 'alice_dev', password: testPassword })
+    expect(oldLogin.status).toBe(401)
+
+    const newLogin = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({ username: 'alice_dev', password: testPasswordNext })
+    expect(newLogin.status).toBe(200)
+  })
+
+  it('当前密码错误 → 401 且密码未变；未登录 → 401', async () => {
+    const reg = await request(app)
+      .post('/api/v1/auth/username/register')
+      .send({ username: 'bob_test', password: testPassword })
+    const cookie = reg.headers['set-cookie']?.[0] ?? ''
+
+    const wrong = await request(app)
+      .put('/api/v1/auth/password')
+      .set('Cookie', cookie)
+      .send({ currentPassword: testPasswordWrong, newPassword: testPasswordNext })
+    expect(wrong.status).toBe(401)
+
+    const stillOld = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({ username: 'bob_test', password: testPassword })
+    expect(stillOld.status).toBe(200)
+
+    const anon = await request(app)
+      .put('/api/v1/auth/password')
+      .send({ currentPassword: testPassword, newPassword: testPasswordNext })
+    expect(anon.status).toBe(401)
+  })
+})

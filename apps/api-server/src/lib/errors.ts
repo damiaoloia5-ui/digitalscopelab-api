@@ -78,6 +78,13 @@ export class RateLimitError extends AppError {
   }
 }
 
+/** AUTH-V2 A2：连续失败达到阈值，登录须附带图形验证码 */
+export class CaptchaRequiredError extends AppError {
+  constructor(message = '失败次数过多，请完成图形验证后重试', options: AppErrorOptions = {}) {
+    super(API_ERROR_CODES.CAPTCHA_REQUIRED, message, 400, true, options)
+  }
+}
+
 export class ServiceUnavailableError extends AppError {
   constructor(message = '服务暂不可用，请稍后重试', options: AppErrorOptions = {}) {
     super(API_ERROR_CODES.SERVICE_UNAVAILABLE, message, 503, true, options)

@@ -5,13 +5,23 @@ import { z } from 'zod'
 import { maskPhone } from '@digitalscopelab/utils'
 
 import { getEnv } from '../../config/env'
-import { AuthenticationError, AuthorizationError, RateLimitError } from '../../lib/errors'
+import {
+  AuthenticationError,
+  AuthorizationError,
+  CaptchaRequiredError,
+  RateLimitError,
+} from '../../lib/errors'
 import { logger } from '../../lib/logger'
 import { prisma } from '../../lib/prisma'
 import { sendFailure, sendSuccess } from '../../lib/response'
 import { currentUser, requireAuth } from '../../middleware/auth'
 import { validate } from '../../middleware/validate'
 import { CN_PHONE_PATTERN, PASSWORD_PATTERN } from './auth.policy'
+import {
+  createCaptchaChallenge,
+  pickDevCaptchaAnswer,
+  verifyCaptchaChallenge,
+} from './captcha.service'
 import {
   assertUserActive,
   bindIdentity,
@@ -30,7 +40,7 @@ import {
   updateDisplayName,
   verifyPasswordForUser,
 } from './auth.service'
-import { LoginGuard } from './login-guard'
+import { LoginGuard, type LoginGuardResult } from './login-guard'
 import { SESSION_COOKIE_NAME } from './auth.policy'
 import {
   clearSessionCookie,
@@ -67,6 +77,30 @@ const emailSchema = z.string().email('邮箱格式不正确')
 const passwordSchema = z.string().regex(PASSWORD_PATTERN, '密码需 8-128 位且包含字母和数字')
 const codeSchema = z.string().regex(/^\d{6}$/, '验证码为 6 位数字')
 const ticketSchema = z.object({ ticket: z.string().min(16).max(64) })
+const captchaSchema = z.object({
+  id: z.string().min(1).max(64),
+  answer: z.string().min(1).max(8),
+})
+
+/**
+ * AUTH-V2 A2：LoginGuard 判定连续失败 ≥3 次后，密码登录必须附带有效图形验证码
+ * （挑战一次性消费）。锁定（≥10 次）仍由 guard.check 前置拒绝。
+ */
+async function enforceCaptcha(
+  guard: LoginGuardResult,
+  captcha: { id: string; answer: string } | undefined,
+): Promise<void> {
+  if (!guard.captchaRequired) return
+  if (captcha === undefined) {
+    throw new CaptchaRequiredError()
+  }
+  const valid = await verifyCaptchaChallenge(captcha.id, captcha.answer)
+  if (!valid) {
+    throw new AuthenticationError('图形验证码错误或已过期', {
+      details: { captchaRequired: true },
+    })
+  }
+}
 
 function buildAuthRateLimiter() {
   const env = getEnv()
@@ -85,6 +119,18 @@ function buildAuthRateLimiter() {
 export const authRouter = Router()
 
 /* ---------------- 公开端点（豁免认证限流） ---------------- */
+
+/** 图形验证码挑战（AUTH-V2 A2）：3 次登录失败后前端拉取；服务端按 IP 小时限额 */
+authRouter.post('/captcha', async (req, res, next) => {
+  try {
+    const challenge = await createCaptchaChallenge(req.ip)
+    logger.info('captcha_issued', { requestId: req.requestId })
+    const devAnswer = pickDevCaptchaAnswer(challenge.id)
+    sendSuccess(res, { ...challenge, ...(devAnswer !== undefined ? { devAnswer } : {}) })
+  } catch (error) {
+    next(error)
+  }
+})
 
 /** 各登录方式可用性（前端 capability detection） */
 authRouter.get('/capabilities', (_req, res, next) => {
@@ -220,23 +266,35 @@ authRouter.post(
 authRouter.post(
   '/password/login',
   validate({
-    body: z.object({ phone: phoneSchema, password: z.string().min(1).max(128) }),
+    body: z.object({
+      phone: phoneSchema,
+      password: z.string().min(1).max(128),
+      captcha: captchaSchema.optional(),
+    }),
   }),
   async (req, res, next) => {
     try {
-      const { phone, password } = req.validated?.body as { phone: string; password: string }
+      const { phone, password, captcha } = req.validated?.body as {
+        phone: string
+        password: string
+        captcha?: { id: string; answer: string }
+      }
 
       const guard = await loginGuard.check(phone, req.ip ?? null)
       if (!guard.allowed) {
         res.set('Retry-After', String(guard.retryAfterSeconds))
         throw new RateLimitError('失败次数过多，请稍后重试')
       }
+      await enforceCaptcha(guard, captcha)
 
       const user = await findUserByPhone(phone)
       const valid = user !== null && (await verifyPasswordForUser(user, phone, password))
       if (!valid || user === null) {
         await loginGuard.recordFailure(phone, req.ip ?? null)
-        throw new AuthenticationError('手机号或密码错误')
+        const after = await loginGuard.check(phone, req.ip ?? null)
+        throw new AuthenticationError('手机号或密码错误', {
+          details: { captchaRequired: after.captchaRequired },
+        })
       }
 
       assertUserActive(user)
@@ -311,14 +369,16 @@ authRouter.post(
       password: z.string().min(1).max(128),
       /** 登录场景：'admin' = 管理后台登录，要求 ADMIN 角色（普通用户仅可登前台） */
       scope: z.enum(['admin']).optional(),
+      captcha: captchaSchema.optional(),
     }),
   }),
   async (req, res, next) => {
     try {
-      const { username, password, scope } = req.validated?.body as {
+      const { username, password, scope, captcha } = req.validated?.body as {
         username: string
         password: string
         scope?: 'admin'
+        captcha?: { id: string; answer: string }
       }
 
       const guardKey = `username:${username}`
@@ -327,6 +387,7 @@ authRouter.post(
         res.set('Retry-After', String(guard.retryAfterSeconds))
         throw new RateLimitError('失败次数过多，请稍后重试')
       }
+      await enforceCaptcha(guard, captcha)
 
       try {
         const user = await loginByUsernamePassword(username, password)
@@ -352,6 +413,12 @@ authRouter.post(
       } catch (error) {
         if (error instanceof AuthenticationError) {
           await loginGuard.recordFailure(guardKey, req.ip ?? null)
+          if (error.details === undefined) {
+            const after = await loginGuard.check(guardKey, req.ip ?? null)
+            throw new AuthenticationError(error.message, {
+              details: { captchaRequired: after.captchaRequired },
+            })
+          }
         }
         throw error
       }
@@ -412,10 +479,15 @@ authRouter.put(
         newPassword: passwordSchema,
         currentPassword: z.string().min(1).max(128).optional(),
         smsCode: codeSchema.optional(),
+        emailCode: codeSchema.optional(),
       })
-      .refine((value) => value.currentPassword !== undefined || value.smsCode !== undefined, {
-        message: '需提供当前密码或短信验证码',
-      }),
+      .refine(
+        (value) =>
+          value.currentPassword !== undefined ||
+          value.smsCode !== undefined ||
+          value.emailCode !== undefined,
+        { message: '需提供当前密码或验证码' },
+      ),
   }),
   async (req, res, next) => {
     try {
@@ -423,6 +495,7 @@ authRouter.put(
         newPassword: string
         currentPassword?: string
         smsCode?: string
+        emailCode?: string
       }
       await setPassword({ userId: currentUser(req).id, ...body })
       logger.info('user_password_set', { userId: currentUser(req).id, requestId: req.requestId })

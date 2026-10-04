@@ -336,9 +336,16 @@ export interface SetPasswordInput {
   newPassword: string
   currentPassword?: string
   smsCode?: string
+  /** EMAIL 渠道首设/重置验证码（AUTH-V2 C1：绑定邮箱的用户可走邮箱码） */
+  emailCode?: string
 }
 
-/** 首次设置/修改密码：首设用 PASSWORD 用途验证码；修改用当前密码 */
+/**
+ * 设置/修改密码（AUTH-V2 A3：USERNAME 与 PHONE 身份均可持有密码）。
+ * - 已有密码（USERNAME 或 PHONE 身份）：须验证当前密码后替换；
+ * - 尚无密码（纯验证码注册用户）：须短信或邮箱 PASSWORD 用途验证码首设；
+ * - 仅 OAuth/邮箱身份且无用户名/手机：诚实拒绝（一期密码只挂 USERNAME/PHONE）。
+ */
 export async function setPassword(input: SetPasswordInput): Promise<void> {
   const user = await prisma.user.findUnique({
     where: { id: input.userId },
@@ -346,31 +353,44 @@ export async function setPassword(input: SetPasswordInput): Promise<void> {
   })
   if (user === null) throw new AuthenticationError()
 
-  const phoneIdentity = user.identities.find((item) => item.provider === 'PHONE')
-  if (phoneIdentity === undefined) {
-    throw new AuthenticationError('当前账户未绑定手机号，无法设置密码')
+  const credentialIdentity =
+    user.identities.find((item) => item.provider === 'USERNAME') ??
+    user.identities.find((item) => item.provider === 'PHONE')
+
+  if (credentialIdentity === undefined) {
+    throw new AuthenticationError('当前账户未绑定用户名或手机号，无法设置密码')
   }
 
-  if (phoneIdentity.credentialHash !== null) {
+  if (credentialIdentity.credentialHash !== null) {
     if (input.currentPassword === undefined) {
       throw new AuthenticationError('请提供当前密码')
     }
-    const valid = await verifyPassword(phoneIdentity.credentialHash, input.currentPassword)
+    const valid = await verifyPassword(credentialIdentity.credentialHash, input.currentPassword)
     if (!valid) throw new AuthenticationError('当前密码不正确')
   } else {
-    if (input.smsCode === undefined) {
-      throw new AuthenticationError('首次设置密码需要短信验证码')
+    const phoneIdentity = user.identities.find((item) => item.provider === 'PHONE')
+    const emailIdentity = user.identities.find((item) => item.provider === 'EMAIL')
+    if (input.smsCode !== undefined && phoneIdentity !== undefined) {
+      await verifyCode({
+        channel: 'SMS',
+        target: phoneIdentity.identifier,
+        purpose: 'PASSWORD',
+        code: input.smsCode,
+      })
+    } else if (input.emailCode !== undefined && emailIdentity !== undefined) {
+      await verifyCode({
+        channel: 'EMAIL',
+        target: emailIdentity.identifier,
+        purpose: 'PASSWORD',
+        code: input.emailCode,
+      })
+    } else {
+      throw new AuthenticationError('首次设置密码需要短信或邮箱验证码')
     }
-    await verifyCode({
-      channel: 'SMS',
-      target: phoneIdentity.identifier,
-      purpose: 'PASSWORD',
-      code: input.smsCode,
-    })
   }
 
   await prisma.authIdentity.update({
-    where: { id: phoneIdentity.id },
+    where: { id: credentialIdentity.id },
     data: { credentialHash: await hashPassword(input.newPassword) },
   })
 }
