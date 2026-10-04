@@ -186,6 +186,39 @@ describe('代理行为层（直通鉴权 + fetch stub）', () => {
     expect(JSON.stringify(res.body)).not.toContain('127.0.0.1')
     expect(res.body.error.code).toBe('INTELLIGENCE_UPSTREAM_UNAVAILABLE')
   })
+
+  it('sources CRUD 透传（V0.14 #4）：GET/POST/PATCH/DELETE 转发与 id 校验', async () => {
+    vi.stubEnv('INTELLIGENCE_BASE_URL', UPSTREAM_BASE)
+    vi.stubEnv('INTELLIGENCE_SERVICE_TOKEN', TOKEN)
+    stubUpstreamFetch()
+    const app = bridgeApp()
+
+    const list = await request(app).get('/admin/intelligence/sources')
+    expect(list.status).toBe(200)
+    expect(upstreamCalls[0]?.url).toBe(`${UPSTREAM_BASE}/api/v1/admin/intelligence/sources`)
+
+    const created = await request(app)
+      .post('/admin/intelligence/sources')
+      .send({ code: 'new-feed', name: 'New Feed', type: 'RSS', tier: 'T2' })
+    expect(created.status).toBe(200)
+    expect(upstreamCalls[1]?.method).toBe('POST')
+
+    const patched = await request(app)
+      .patch('/admin/intelligence/sources/3')
+      .send({ isActive: false })
+    expect(patched.status).toBe(200)
+    expect(upstreamCalls[2]?.url).toBe(
+      `${UPSTREAM_BASE}/api/v1/admin/intelligence/sources/3`,
+    )
+
+    const badId = await request(app).patch('/admin/intelligence/sources/abc').send({})
+    expect(badId.status).toBe(400)
+    expect(upstreamCalls).toHaveLength(3)
+
+    const removed = await request(app).delete('/admin/intelligence/sources/3')
+    expect(removed.status).toBe(200)
+    expect(upstreamCalls[3]?.method).toBe('DELETE')
+  })
 })
 
 describe('isJobKind', () => {

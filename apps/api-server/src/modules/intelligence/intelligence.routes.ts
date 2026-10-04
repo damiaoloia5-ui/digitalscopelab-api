@@ -206,5 +206,49 @@ export function createIntelligenceAdminRouter(
     sendProxyResult(res, result)
   })
 
+  // ---- Sources CRUD 透传（V0.14 #4：sources 结束 seed-only）----
+
+  router.get('/sources', async (req, res) => {
+    const result = await proxyIntelligence(configOf(req), 'GET', '/sources')
+    sendProxyResult(res, result)
+  })
+
+  router.post('/sources', async (req, res) => {
+    const result = await proxyIntelligence(
+      configOf(req),
+      'POST',
+      '/sources',
+      undefined,
+      req.body,
+    )
+    sendProxyResult(res, result)
+  })
+
+  router.patch('/sources/:id', async (req, res) => {
+    const id = Number(req.params.id)
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'id 必须为正整数' } })
+      return
+    }
+    const result = await proxyIntelligence(
+      configOf(req),
+      'PATCH',
+      `/sources/${id}`,
+      undefined,
+      req.body,
+    )
+    sendProxyResult(res, result)
+  })
+
+  router.delete('/sources/:id', async (req, res) => {
+    const id = Number(req.params.id)
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'id 必须为正整数' } })
+      return
+    }
+    const result = await proxyIntelligence(configOf(req), 'DELETE', `/sources/${id}`)
+    sendProxyResult(res, result)
+  })
+
   return router
 }
