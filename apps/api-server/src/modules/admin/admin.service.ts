@@ -343,6 +343,7 @@ export async function deleteUser(adminId: string, userId: string): Promise<{ ok:
 
   await prisma.$transaction([
     prisma.session.deleteMany({ where: { userId } }),
+    prisma.trustedDevice.deleteMany({ where: { userId } }),
     prisma.diagram.deleteMany({ where: { project: { userId } } }),
     prisma.project.deleteMany({ where: { userId } }),
     prisma.authIdentity.deleteMany({ where: { userId } }),

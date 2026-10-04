@@ -27,6 +27,11 @@ export const LOGIN_LOCK_THRESHOLD = 10
 /** 密码连续失败锁定时长（毫秒） */
 export const LOGIN_LOCK_MS = 15 * 60_000
 
+/** 受信设备（AUTH-V2 A5/C1）：信任期 90 天、每用户最多 5 台 */
+export const DEVICE_TRUST_TTL_DAYS = 90
+export const DEVICE_MAX_PER_USER = 5
+export const DEVICE_COOKIE_NAME = 'dsl_device'
+
 /** 中国大陆手机号 */
 export const CN_PHONE_PATTERN = /^1[3-9]\d{9}$/
 

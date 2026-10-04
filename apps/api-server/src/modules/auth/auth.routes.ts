@@ -9,12 +9,14 @@ import {
   AuthenticationError,
   AuthorizationError,
   CaptchaRequiredError,
+  ConflictError,
   RateLimitError,
+  ValidationError,
 } from '../../lib/errors'
 import { logger } from '../../lib/logger'
 import { prisma } from '../../lib/prisma'
 import { sendFailure, sendSuccess } from '../../lib/response'
-import { currentUser, requireAuth } from '../../middleware/auth'
+import { currentUser, optionalAuth, requireAuth } from '../../middleware/auth'
 import { validate } from '../../middleware/validate'
 import { CN_PHONE_PATTERN, PASSWORD_PATTERN } from './auth.policy'
 import {
@@ -27,20 +29,25 @@ import {
   bindIdentity,
   bindWechatTicket,
   findUserByPhone,
+  loginByEmailWithCode,
   loginByPhoneWithCode,
   loginByUsernamePassword,
   loginByWechatTicket,
+  maskIdentifier,
   pickDevCode,
   registerByUsername,
+  resetUsernamePassword,
   sendVerificationCode,
   setPassword,
   toPublicIdentity,
   toPublicUser,
   unbindIdentity,
   updateDisplayName,
+  verifyCode,
   verifyPasswordForUser,
 } from './auth.service'
 import { LoginGuard, type LoginGuardResult } from './login-guard'
+import { DEVICE_COOKIE_NAME, findTrustedDeviceId, trustDevice } from './device.service'
 import { SESSION_COOKIE_NAME } from './auth.policy'
 import {
   clearSessionCookie,
@@ -50,7 +57,20 @@ import {
   setSessionCookie,
 } from './session.service'
 import { parseCookies } from '../../lib/cookies'
-import { resolveEmailProvider, resolveSmsProvider, resolveWechatFlow } from './providers/registry'
+import {
+  resolveEmailProvider,
+  resolveGithubOAuth,
+  resolveSmsProvider,
+  resolveWechatFlow,
+} from './providers/registry'
+import {
+  GITHUB_STATE_COOKIE,
+  consumeGithubState,
+  exchangeGithubCode,
+  fetchGithubProfile,
+  issueGithubState,
+} from './github.service'
+import { loginByGithubProfile, bindGithubIdentity } from './auth.service'
 
 /**
  * /api/v1/auth —— 认证路由（R2 加固版）。
@@ -152,8 +172,134 @@ authRouter.get('/capabilities', (_req, res, next) => {
         selection: email.selection,
         state: email.state,
       },
+      github: { enabled: resolveGithubOAuth() !== null },
     })
   } catch (error) {
+    next(error)
+  }
+})
+
+/* ---------------- AUTH-V2 B2：GitHub OAuth ---------------- */
+
+function githubRedirectUri(): string {
+  return (
+    process.env.GITHUB_REDIRECT_URI ?? 'https://api.digitalscopelab.com/api/v1/auth/github/callback'
+  )
+}
+
+function githubPostLoginUrl(failed: boolean): string {
+  const base = process.env.GITHUB_POST_LOGIN_URL ?? 'https://diagram.digitalscopelab.com/editor/'
+  if (!failed) return base
+  return `${base}${base.includes('?') ? '&' : '?'}login=github_error`
+}
+
+/** 发起 OAuth：默认登录/注册；?bind=1 且已登录 → 绑定模式（state 携带用户） */
+authRouter.get('/github/start', optionalAuth(), (req, res, next) => {
+  try {
+    const config = resolveGithubOAuth()
+    if (config === null) throw new AuthenticationError('GitHub 登录暂未开放')
+    const bind = req.query.bind === '1'
+    if (bind && req.user === undefined) throw new AuthenticationError()
+
+    const { state, maxAgeSeconds } = issueGithubState(
+      bind ? 'bind' : 'login',
+      bind ? req.user?.id : undefined,
+    )
+    res.cookie(GITHUB_STATE_COOKIE, state, {
+      httpOnly: true,
+      secure: getEnv().isProductionLike,
+      sameSite: 'lax',
+      path: '/api/v1/auth/github/callback',
+      maxAge: maxAgeSeconds * 1000,
+    })
+    const authorizeUrl =
+      `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(config.clientId)}` +
+      `&redirect_uri=${encodeURIComponent(githubRedirectUri())}` +
+      `&scope=${encodeURIComponent('read:user user:email')}` +
+      `&state=${encodeURIComponent(state)}`
+    logger.info('github_oauth_started', {
+      mode: bind ? 'bind' : 'login',
+      requestId: req.requestId,
+    })
+    res.redirect(302, authorizeUrl)
+  } catch (error) {
+    next(error)
+  }
+})
+
+/** OAuth 回调：state 票据一次性校验 → 换 token → 取资料 → 登录/注册或绑定 → 302 回编辑器 */
+authRouter.get('/github/callback', async (req, res, next) => {
+  const failRedirect = (): void => {
+    res.clearCookie(GITHUB_STATE_COOKIE, { path: '/api/v1/auth/github/callback' })
+    res.redirect(302, githubPostLoginUrl(true))
+  }
+  try {
+    const config = resolveGithubOAuth()
+    if (config === null) throw new AuthenticationError('GitHub 登录暂未开放')
+
+    const code = typeof req.query.code === 'string' ? req.query.code : undefined
+    const queryState = typeof req.query.state === 'string' ? req.query.state : undefined
+    if (code === undefined) {
+      failRedirect()
+      return
+    }
+    // state 必须同时存在于 URL 与 HttpOnly Cookie（CSRF 双持）且未被消费；
+    // 先比对再消费——被拒绝的请求不得烧掉合法票据
+    const cookieState = parseCookies(req.headers.cookie)[GITHUB_STATE_COOKIE]
+    if (cookieState === undefined || cookieState !== queryState) {
+      failRedirect()
+      return
+    }
+    const payload = consumeGithubState(queryState)
+    if (payload === null) {
+      failRedirect()
+      return
+    }
+    res.clearCookie(GITHUB_STATE_COOKIE, { path: '/api/v1/auth/github/callback' })
+
+    const token = await exchangeGithubCode({
+      code,
+      clientId: config.clientId,
+      clientSecret: config.clientSecret,
+      redirectUri: githubRedirectUri(),
+    })
+    const profile = await fetchGithubProfile(token)
+
+    if (payload.m === 'bind' && payload.u !== undefined) {
+      // 绑定目标用户在 start 时经登录会话写入签名票据，回调时无须再次持会话
+      await bindGithubIdentity(payload.u, {
+        githubId: profile.id,
+        login: profile.login,
+        email: null,
+      })
+      logger.info('identity_bound', {
+        userId: payload.u,
+        provider: 'GITHUB',
+        requestId: req.requestId,
+      })
+      res.redirect(302, githubPostLoginUrl(false))
+      return
+    }
+
+    const user = await loginByGithubProfile({
+      githubId: profile.id,
+      login: profile.login,
+      email: profile.email,
+    })
+    await rotateIncomingSession(req)
+    const sessionToken = await createSession(user.id)
+    setSessionCookie(res, sessionToken)
+    logger.info('user_logged_in', {
+      userId: user.id,
+      method: 'github',
+      requestId: req.requestId,
+    })
+    res.redirect(302, githubPostLoginUrl(false))
+  } catch (error) {
+    if (error instanceof AuthenticationError || error instanceof ConflictError) {
+      failRedirect()
+      return
+    }
     next(error)
   }
 })
@@ -398,9 +544,52 @@ authRouter.post(
           throw new AuthorizationError('该账号不是管理员，无权登录后台')
         }
         await loginGuard.reset(guardKey, req.ip ?? null)
+
+        // AUTH-V2 A5/C1：后台登录陌生设备二次验证（邮箱降级）。
+        // 密码已验证——失败计数清零后判定设备；未绑邮箱的管理员诚实降级放行
+        //（避免把唯一管理员锁死），并留审计日志。
+        if (scope === 'admin') {
+          const deviceToken = parseCookies(req.headers.cookie)[DEVICE_COOKIE_NAME]
+          const trustedDeviceId = await findTrustedDeviceId(user.id, deviceToken)
+          if (trustedDeviceId === null) {
+            const emailIdentity = user.identities.find((item) => item.provider === 'EMAIL')
+            if (emailIdentity !== undefined) {
+              await sendVerificationCode({
+                channel: 'EMAIL',
+                target: emailIdentity.identifier,
+                purpose: 'DEVICE',
+                requestIp: req.ip,
+              })
+              logger.warn('admin_device_challenge_issued', {
+                userId: user.id,
+                requestId: req.requestId,
+              })
+              sendFailure(res, 'AUTHENTICATION_ERROR', '新设备登录需要邮箱验证码二次验证', {
+                status: 401,
+                details: {
+                  deviceChallenge: true,
+                  maskedEmail: maskIdentifier('EMAIL', emailIdentity.identifier),
+                },
+              })
+              return
+            }
+            logger.warn('admin_device_challenge_skipped_no_email', {
+              userId: user.id,
+              requestId: req.requestId,
+            })
+          }
+        }
+
         await rotateIncomingSession(req)
         const token = await createSession(user.id)
         setSessionCookie(res, token)
+        if (scope === 'admin') {
+          // 受信设备在「验证通过」时登记：无邮箱降级路径直接信任当前设备
+          const deviceToken = parseCookies(req.headers.cookie)[DEVICE_COOKIE_NAME]
+          if ((await findTrustedDeviceId(user.id, deviceToken)) === null) {
+            await trustDevice(res, user.id, req.headers['user-agent'])
+          }
+        }
         logger.info('user_logged_in', {
           userId: user.id,
           method: 'username',
@@ -422,6 +611,184 @@ authRouter.post(
         }
         throw error
       }
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+/* ---------------- AUTH-V2 B1：邮箱验证码登录（国际轨，游客可请求） ---------------- */
+
+authRouter.post(
+  '/email/login-send',
+  validate({ body: z.object({ email: emailSchema }) }),
+  async (req, res, next) => {
+    try {
+      const { email } = req.validated?.body as { email: string }
+      const result = await sendVerificationCode({
+        channel: 'EMAIL',
+        target: email,
+        purpose: 'LOGIN',
+        requestIp: req.ip,
+      })
+      logger.info('email_code_sent', { purpose: 'LOGIN', requestId: req.requestId })
+      const devCode = pickDevCode(email)
+      sendSuccess(res, { ...result, ...(devCode !== undefined ? { devCode } : {}) })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+authRouter.post(
+  '/email/login',
+  validate({ body: z.object({ email: emailSchema, code: codeSchema }) }),
+  async (req, res, next) => {
+    try {
+      const { email, code } = req.validated?.body as { email: string; code: string }
+      const user = await loginByEmailWithCode(email, code)
+      await rotateIncomingSession(req)
+      const token = await createSession(user.id)
+      setSessionCookie(res, token)
+      logger.info('user_logged_in', { userId: user.id, method: 'email', requestId: req.requestId })
+      sendSuccess(res, {
+        user: toPublicUser(user),
+        identities: user.identities.map(toPublicIdentity),
+      })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+/* ---------------- AUTH-V2 A5/C1：后台陌生设备二次验证 / 忘记密码邮箱重置 ---------------- */
+
+/** 设备二次验证完成：复核密码 + DEVICE 用途邮箱码 → 会话 + 登记受信设备 */
+authRouter.post(
+  '/admin/device-verify',
+  validate({
+    body: z.object({
+      username: usernameSchema,
+      password: z.string().min(1).max(128),
+      code: codeSchema,
+      captcha: captchaSchema.optional(),
+    }),
+  }),
+  async (req, res, next) => {
+    try {
+      const { username, password, code, captcha } = req.validated?.body as {
+        username: string
+        password: string
+        code: string
+        captcha?: { id: string; answer: string }
+      }
+
+      const guardKey = `username:${username}`
+      const guard = await loginGuard.check(guardKey, req.ip ?? null)
+      if (!guard.allowed) {
+        res.set('Retry-After', String(guard.retryAfterSeconds))
+        throw new RateLimitError('失败次数过多，请稍后重试')
+      }
+      await enforceCaptcha(guard, captcha)
+
+      const user = await loginByUsernamePassword(username, password)
+      if (user.role !== 'ADMIN') {
+        throw new AuthorizationError('该账号不是管理员，无权登录后台')
+      }
+      const emailIdentity = user.identities.find((item) => item.provider === 'EMAIL')
+      if (emailIdentity === undefined) {
+        throw new AuthenticationError('该账号未绑定邮箱，无法完成新设备验证')
+      }
+
+      try {
+        await verifyCode({
+          channel: 'EMAIL',
+          target: emailIdentity.identifier,
+          purpose: 'DEVICE',
+          code,
+        })
+      } catch (error) {
+        if (error instanceof AuthenticationError) {
+          await loginGuard.recordFailure(guardKey, req.ip ?? null)
+        }
+        throw error
+      }
+
+      await loginGuard.reset(guardKey, req.ip ?? null)
+      await rotateIncomingSession(req)
+      const token = await createSession(user.id)
+      setSessionCookie(res, token)
+      await trustDevice(res, user.id, req.headers['user-agent'])
+      logger.info('admin_device_verified', { userId: user.id, requestId: req.requestId })
+      sendSuccess(res, {
+        user: toPublicUser(user),
+        identities: user.identities.map(toPublicIdentity),
+      })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+/**
+ * 忘记密码（C1 邮箱降级）：按用户名请求 RESET 验证码。
+ * 响应恒为通用成功文案——不泄露账号存在性/是否绑邮箱（目标级冷却错误吞掉，
+ * IP 级限流由全局 authRateLimiter 兜底）。
+ */
+authRouter.post(
+  '/password/forgot',
+  validate({ body: z.object({ username: usernameSchema }) }),
+  async (req, res, next) => {
+    try {
+      const { username } = req.validated?.body as { username: string }
+      const identity = await prisma.authIdentity.findUnique({
+        where: { provider_identifier: { provider: 'USERNAME', identifier: username } },
+        include: { user: { include: { identities: true } } },
+      })
+      if (identity !== null) {
+        const emailIdentity = identity.user.identities.find((item) => item.provider === 'EMAIL')
+        if (emailIdentity !== undefined) {
+          try {
+            await sendVerificationCode({
+              channel: 'EMAIL',
+              target: emailIdentity.identifier,
+              purpose: 'RESET',
+              requestIp: req.ip,
+            })
+            logger.info('email_code_sent', { purpose: 'RESET', requestId: req.requestId })
+          } catch {
+            // 发送失败/冷却不改变响应（存在性预言防护）
+          }
+        }
+      }
+      sendSuccess(res, { sent: true }, { message: '若该账号已绑定邮箱，验证码已发送' })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+/** 忘记密码重置：RESET 验证码 + 新密码（替换 USERNAME 密码并吊销全部会话） */
+authRouter.post(
+  '/password/reset',
+  validate({
+    body: z.object({
+      username: usernameSchema,
+      code: codeSchema,
+      newPassword: passwordSchema,
+    }),
+  }),
+  async (req, res, next) => {
+    try {
+      const body = req.validated?.body as {
+        username: string
+        code: string
+        newPassword: string
+      }
+      await resetUsernamePassword(body)
+      await loginGuard.reset(`username:${body.username}`, req.ip ?? null)
+      logger.info('user_password_reset', { requestId: req.requestId })
+      sendSuccess(res, { reset: true }, { message: '密码已重置，请使用新密码登录' })
     } catch (error) {
       next(error)
     }
@@ -532,6 +899,56 @@ authRouter.post(
     }
   },
 )
+
+/**
+ * 密码首设/重置验证码（AUTH-V2 C1 邮箱降级）：免 body——发送到已绑定身份，
+ * EMAIL 优先、PHONE 回退；两者皆无 → 400 诚实提示（前端只持脱敏标识符，
+ * 不应回传完整手机号/邮箱）。
+ */
+authRouter.post('/password/send-bound-code', requireAuth(), async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: currentUser(req).id },
+      include: { identities: true },
+    })
+    if (user === null) throw new AuthenticationError()
+
+    const emailIdentity = user.identities.find((item) => item.provider === 'EMAIL')
+    const phoneIdentity = user.identities.find((item) => item.provider === 'PHONE')
+
+    if (emailIdentity !== undefined) {
+      const result = await sendVerificationCode({
+        channel: 'EMAIL',
+        target: emailIdentity.identifier,
+        purpose: 'PASSWORD',
+        requestIp: req.ip,
+      })
+      logger.info('email_code_sent', { purpose: 'PASSWORD', requestId: req.requestId })
+      const devCode = pickDevCode(emailIdentity.identifier)
+      sendSuccess(res, { ...result, ...(devCode !== undefined ? { devCode } : {}) })
+      return
+    }
+    if (phoneIdentity !== undefined) {
+      const result = await sendVerificationCode({
+        channel: 'SMS',
+        target: phoneIdentity.identifier,
+        purpose: 'PASSWORD',
+        requestIp: req.ip,
+      })
+      logger.info('sms_code_sent', {
+        target: maskPhone(phoneIdentity.identifier),
+        purpose: 'PASSWORD',
+        requestId: req.requestId,
+      })
+      const devCode = pickDevCode(phoneIdentity.identifier)
+      sendSuccess(res, { ...result, ...(devCode !== undefined ? { devCode } : {}) })
+      return
+    }
+    throw new ValidationError('请先绑定手机号或邮箱后再设置密码')
+  } catch (error) {
+    next(error)
+  }
+})
 
 /** 绑定手机号验证码（BIND 用途，需登录） */
 authRouter.post(

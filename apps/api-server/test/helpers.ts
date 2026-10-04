@@ -27,7 +27,10 @@ export async function resetPlatformDatabase(): Promise<void> {
   await prisma.project.deleteMany()
   await prisma.session.deleteMany()
   await prisma.verificationCode.deleteMany()
+  await prisma.captchaChallenge.deleteMany()
   await prisma.authIdentity.deleteMany()
+  // AUTH-V2 A5：受信设备（FK → User，须先清）
+  await prisma.trustedDevice.deleteMany()
   await prisma.user.deleteMany()
   // Phase 6.1：暴力破解计数（无外键，独立清理）
   await prisma.loginAttempt.deleteMany()

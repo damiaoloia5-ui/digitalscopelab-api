@@ -37,12 +37,17 @@
 - 优雅退出（SIGINT/SIGTERM → 关 HTTP → 断开数据库），避免请求被硬切断
 - `uncaughtException` 记录后退出，交由 PM2 拉起
 
-### 认证（P1 已落地）
+### 认证（P1 已落地；AUTH-V2 一期批1-5 扩充）
 
-- 密码：argon2id（m=19456 KiB, t=2, p=1，@node-rs/argon2），仅 PHONE 身份可设密码；规则 8-128 位含字母与数字
-- 验证码：sha256(channel:target:code:AUTH_PEPPER) 哈希存储；5 分钟过期；一次性消费；单码 5 次尝试上限；同目标 60s 冷却、24h 10 条上限；同 IP 1h 20 条上限；AUTH_PEPPER 在 staging/production 必须为 16+ 位真实随机值（缺省开发值会被拒绝启动）
+- 密码：argon2id（m=19456 KiB, t=2, p=1，@node-rs/argon2），USERNAME 与 PHONE 身份均可持有密码；规则 8-128 位含字母与数字
+- 验证码：sha256(channel:target:code:AUTH_PEPPER) 哈希存储；5 分钟过期；一次性消费；单码 5 次尝试上限；同目标 60s 冷却、24h 10 条上限；同 IP 1h 20 条上限；AUTH_PEPPER 在 staging/production 必须为 16+ 位真实随机值（缺省开发值会被拒绝启动）。用途（purpose）：LOGIN（登录即注册）/ PASSWORD（首设）/ BIND（绑定）/ RESET（忘记密码重置，C1）/ DEVICE（后台陌生设备二次验证，A5）
 - 会话：服务端 Session 表（可撤销、可登出）+ HttpOnly Cookie（SameSite=Lax，staging/production 加 Secure；跨子域同站请求携带、跨站请求阻断，天然缓解 CSRF）
-- 暴力破解：密码登录连续失败 5 次锁定 15 分钟（进程内计数，单进程部署；P12 复核持久化需求）
+- 暴力破解（AUTH-V2 A2）：密码登录连续失败 3 次 → 强制图形验证码（自研 SVG 挑战：CSPRNG 答案、sha256+PEPPER 落库、一次性、单挑战 3 次尝试、3 分钟有效、IP 小时 30 次）；连续失败 10 次 → 锁定 15 分钟（持久化计数 + 指数退避封顶 24h；账号 + IP 双维度）
+- 图形验证码：失败响应 details.captchaRequired 驱动前端拉取挑战；dev/test 由 devAnswer 联调（同 pickDevCode 模式）
+- 后台陌生设备二次验证（AUTH-V2 A5/C1）：scope=admin 登录时设备不受信且已绑邮箱 → 401 deviceChallenge + DEVICE 用途邮箱码 → device-verify 通过后登记受信设备（90 天信任期、每用户 5 台、Cookie dsl_device 存随机令牌哈希）；未绑邮箱管理员诚实降级放行（防自锁，留审计日志）
+- 忘记密码（AUTH-V2 C1）：forgot 按用户名恒 200 通用文案（存在性防护；目标级冷却错误吞掉）；reset 凭 RESET 邮箱码替换密码并吊销全部会话
+- 邮箱渠道（AUTH-V2 B1）：EMAIL_PROVIDER=resend（Resend REST；RESEND_API_KEY/RESEND_FROM 凭据，ADR-019 生产守卫：缺凭据启动失败）；mock 仅限非生产
+- GitHub OAuth（AUTH-V2 B2）：state=HMAC 签名票据 Cookie（15 分钟、一次性 nonce、URL+Cookie 双持）；回调换 token 后建 GITHUB 身份（identifier=平台用户 ID，无本地密码）；scope 与凭据 GITHUB_CLIENT_ID/SECRET
 - 隐私：手机号在日志、API 响应、身份列表中一律 `138****5678` 脱敏；邮箱同理
 - 微信 Mock：模拟确认端点 `/auth/wechat/mock/confirm` 仅在 Provider 为 Mock 且非生产环境挂载；Mock 确认生成全新 openid，无法冒充既有身份；微信取票/轮询端点豁免认证限流（随机票据 + 只读，仍受全局限流）
 

@@ -93,6 +93,8 @@ export const AUTH_PROVIDERS = {
   EMAIL: 'EMAIL',
   /** AUTH-V2 〇-0：用户名+密码（本轮前台后台唯一注册登录方式） */
   USERNAME: 'USERNAME',
+  /** AUTH-V2 B2：GitHub OAuth（identifier=平台用户 ID，无本地密码） */
+  GITHUB: 'GITHUB',
 } as const
 
 export type AuthProvider = (typeof AUTH_PROVIDERS)[keyof typeof AUTH_PROVIDERS]
@@ -152,6 +154,15 @@ export type WechatBindPollData =
 /** POST /auth/identities/bind */
 export interface BindIdentityData {
   identities: PublicIdentity[]
+}
+
+/** GET /auth/capabilities（前端按真实可用性隐藏禁用入口；AUTH-V2 A6 双轨分组依据） */
+export interface AuthCapabilitiesData {
+  sms: { enabled: boolean; mock: boolean; selection: string; state: string }
+  wechat: { enabled: boolean; mock: boolean; selection: string; state: string }
+  email: { enabled: boolean; mock: boolean; selection: string; state: string }
+  /** AUTH-V2 B2：GitHub OAuth（凭据齐备即 enabled） */
+  github: { enabled: boolean }
 }
 
 /* ---------------- 云端项目与图表（P9） ---------------- */

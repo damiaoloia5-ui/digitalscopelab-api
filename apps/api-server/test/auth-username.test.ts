@@ -30,6 +30,7 @@ async function resetUsers(): Promise<void> {
   })
   const userIds = [...new Set(identities.map((item) => item.userId))]
   await prisma.session.deleteMany({ where: { userId: { in: userIds } } })
+  await prisma.trustedDevice.deleteMany({ where: { userId: { in: userIds } } })
   await prisma.authIdentity.deleteMany({
     where: { provider: 'USERNAME', identifier: { in: usernames } },
   })

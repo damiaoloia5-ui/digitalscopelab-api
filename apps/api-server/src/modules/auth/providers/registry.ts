@@ -6,16 +6,18 @@ import { getEnv } from '../../../config/env'
 import { AuthenticationError } from '../../../lib/errors'
 
 /**
- * Provider 选择与生产守卫（R2 实现；决策补录为 ADR-019）。
+ * Provider 选择与生产守卫（R2 实现；决策补录为 ADR-019；AUTH-V2 B1 增 resend）。
  *
- * - 环境变量：SMS_PROVIDER / WECHAT_PROVIDER / EMAIL_PROVIDER ∈ {mock, tencent, wechat, disabled}
+ * - 环境变量：SMS_PROVIDER / WECHAT_PROVIDER / EMAIL_PROVIDER ∈
+ *   {mock, tencent, wechat, resend, disabled}
  * - development/test：默认 mock；staging：默认 mock（显式，供早期联调）；production：默认 disabled
  * - production 显式配置 mock → 启动失败（拒绝伪装能工作的登录方式）
  * - production 选择真实 provider 但缺少对应凭据 → 启动失败
  * - disabled → 对应登录方式接口返回明确「未开放」错误，前端可据此隐藏入口
+ * - resend（EMAIL 专用，AUTH-V2 B1）：Resend REST 真实实现，凭据齐备即 configured
  */
 
-export const PROVIDER_SELECTION = ['mock', 'tencent', 'wechat', 'disabled'] as const
+export const PROVIDER_SELECTION = ['mock', 'tencent', 'wechat', 'resend', 'disabled'] as const
 export type ProviderSelection = (typeof PROVIDER_SELECTION)[number]
 
 export const providerSelectionSchema = z.enum(PROVIDER_SELECTION)
@@ -82,6 +84,7 @@ const REQUIRED_CREDENTIALS: Record<string, string[]> = {
     'SMS_TENCENT_SIGN_NAME',
   ],
   wechat: ['WECHAT_APP_ID', 'WECHAT_APP_SECRET'],
+  resend: ['RESEND_API_KEY', 'RESEND_FROM'],
 }
 
 export function validateProviderConfiguration(raw: NodeJS.ProcessEnv): string[] {
@@ -110,6 +113,13 @@ export function validateProviderConfiguration(raw: NodeJS.ProcessEnv): string[] 
         issues.push(`${key}=${selection}: 缺少凭据 ${missing.join(', ')}`)
       }
     }
+  }
+
+  // GitHub OAuth（AUTH-V2 B2）：非开即关（凭据齐备=enabled）；半配置视为配置错误
+  const githubId = raw.GITHUB_CLIENT_ID ?? ''
+  const githubSecret = raw.GITHUB_CLIENT_SECRET ?? ''
+  if (githubId.length > 0 !== githubSecret.length > 0) {
+    issues.push('GITHUB_CLIENT_ID/GITHUB_CLIENT_SECRET: 必须同时配置（当前只配置了其一）')
   }
 
   return issues
@@ -198,6 +208,53 @@ function randomTicket(bytes = 16): string {
   return randomBytes(bytes).toString('hex')
 }
 
+/* ---------------- Resend 邮件真实实现（AUTH-V2 B1） ---------------- */
+
+const RESEND_SEND_ENDPOINT = 'https://api.resend.com/emails'
+const RESEND_TIMEOUT_MS = 10_000
+
+/** 发信主题（验证码场景固定文案；正文含 6 位码与 5 分钟有效期） */
+function buildCodeEmail(code: string): { subject: string; text: string } {
+  return {
+    subject: 'DigitalScopeLab 登录验证码',
+    text: `您的验证码是 ${code}，5 分钟内有效。若非本人操作请忽略本邮件。`,
+  }
+}
+
+export class ResendEmailProvider implements EmailProviderV2 {
+  private readonly apiKey: string
+  private readonly from: string
+
+  constructor(apiKey: string, from: string) {
+    this.apiKey = apiKey
+    this.from = from
+  }
+
+  async sendVerificationCode(email: string, code: string): Promise<void> {
+    const { subject, text } = buildCodeEmail(code)
+    let response: Response
+    try {
+      response = await fetch(RESEND_SEND_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ from: this.from, to: [email], subject, text }),
+        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
+      })
+    } catch (error) {
+      throw new Error(
+        `Resend 邮件发送失败（网络/超时）：${error instanceof Error ? error.message : 'unknown'}`,
+      )
+    }
+    if (!response.ok) {
+      const body = await response.text().catch(() => '')
+      throw new Error(`Resend 邮件发送失败（HTTP ${response.status}）：${body.slice(0, 200)}`)
+    }
+  }
+}
+
 /* ---------------- 装配（按 env 选择；真实渠道适配位见 ADR-019） ---------------- */
 
 export const mockSms = new MockSmsProvider()
@@ -214,7 +271,17 @@ export function resolveEmailProvider(): {
   status: ProviderStatus
 } {
   const selection = currentSelection('EMAIL')
-  return { provider: selection === 'mock' ? mockEmail : null, status: statusOf('email', selection) }
+  let provider: EmailProviderV2 | null = null
+  if (selection === 'mock') {
+    provider = mockEmail
+  } else if (selection === 'resend') {
+    const apiKey = process.env.RESEND_API_KEY ?? ''
+    const from = process.env.RESEND_FROM ?? ''
+    if (apiKey.length > 0 && from.length > 0) {
+      provider = new ResendEmailProvider(apiKey, from)
+    }
+  }
+  return { provider, status: statusOf('email', selection) }
 }
 
 export function resolveWechatFlow(): { flow: WechatLoginFlowV2 | null; status: ProviderStatus } {
@@ -225,22 +292,42 @@ export function resolveWechatFlow(): { flow: WechatLoginFlowV2 | null; status: P
   }
 }
 
+/* ---------------- GitHub OAuth 配置（AUTH-V2 B2，非发送通道） ---------------- */
+
+export interface GithubOAuthConfig {
+  clientId: string
+  clientSecret: string
+}
+
+/** 凭据齐备即启用（capabilities.github.enabled）；未配置 → null（入口隐藏） */
+export function resolveGithubOAuth(): GithubOAuthConfig | null {
+  const clientId = process.env.GITHUB_CLIENT_ID ?? ''
+  const clientSecret = process.env.GITHUB_CLIENT_SECRET ?? ''
+  if (clientId.length === 0 || clientSecret.length === 0) return null
+  return { clientId, clientSecret }
+}
+
 function currentSelection(prefix: 'SMS' | 'WECHAT' | 'EMAIL'): ProviderSelection {
   const fallback = getEnv().nodeEnv === 'production' ? 'disabled' : 'mock'
   const parsed = providerSelectionSchema.safeParse(process.env[`${prefix}_PROVIDER`] ?? fallback)
   return parsed.success ? parsed.data : fallback
 }
 
-function capabilityStateOf(selection: ProviderSelection): ProviderCapabilityState {
+function capabilityStateOf(
+  channel: ProviderChannel,
+  selection: ProviderSelection,
+): ProviderCapabilityState {
   if (selection === 'disabled') return 'disabled'
   if (selection === 'mock') return 'mock'
-  // 真实 Provider（tencent/wechat）实现尚未接入：即使被选择也必须对外 unavailable，
-  // 禁止“配置显示可用、实际调用空实现”的伪装（C2 审计修复）；真实接入后此处返回 configured
+  // resend（EMAIL 专用）真实实现已接入：凭据齐备即 configured；
+  // tencent/wechat 实现尚未接入：即使被选择也必须对外 unavailable，
+  // 禁止“配置显示可用、实际调用空实现”的伪装（C2 审计修复）
+  if (channel === 'email' && selection === 'resend') return 'configured'
   return 'unavailable'
 }
 
 function statusOf(channel: ProviderChannel, selection: ProviderSelection): ProviderStatus {
-  const state = capabilityStateOf(selection)
+  const state = capabilityStateOf(channel, selection)
   return {
     channel,
     selection,

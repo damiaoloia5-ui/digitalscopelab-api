@@ -41,7 +41,8 @@ import {
  */
 
 export type VerificationChannel = 'SMS' | 'EMAIL'
-export type VerificationPurpose = 'LOGIN' | 'PASSWORD' | 'BIND'
+/** LOGIN=登录即注册；PASSWORD=首设密码；BIND=绑定身份；RESET=忘记密码重置（C1）；DEVICE=后台陌生设备二次验证（A5） */
+export type VerificationPurpose = 'LOGIN' | 'PASSWORD' | 'BIND' | 'RESET' | 'DEVICE'
 
 export interface SendCodeInput {
   channel: VerificationChannel
@@ -228,6 +229,42 @@ export async function findUserByPhone(phone: string): Promise<UserWithIdentities
   return identity?.user ?? null
 }
 
+/* ---------------- AUTH-V2 B1：邮箱验证码登录（国际轨，登录即注册） ---------------- */
+
+/** 邮箱本地部分作为默认昵称（截断到 20 位，过滤非常规字符） */
+function emailDisplayName(email: string): string {
+  const local = email.split('@')[0]?.replace(/[^a-zA-Z0-9._-]/g, '') ?? ''
+  const safe = local.slice(0, 20)
+  return safe.length > 0 ? `用户${safe}` : `用户${email.slice(0, 8)}`
+}
+
+export async function loginByEmailWithCode(
+  email: string,
+  code: string,
+  now?: Date,
+): Promise<UserWithIdentities> {
+  await verifyCode({ channel: 'EMAIL', target: email, purpose: 'LOGIN', code, now })
+
+  const existing = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'EMAIL', identifier: email } },
+    include: { user: { include: { identities: true } } },
+  })
+  if (existing !== null) {
+    assertUserActive(existing.user)
+    return existing.user
+  }
+
+  return prisma.user.create({
+    data: {
+      displayName: emailDisplayName(email),
+      identities: {
+        create: { provider: 'EMAIL', identifier: email, verifiedAt: now ?? new Date() },
+      },
+    },
+    include: { identities: true },
+  })
+}
+
 /* ---------------- AUTH-V2 本轮最小范围：用户名+密码（前台后台共用） ---------------- */
 
 /** 用户名规则：3-24 位字母数字下划线，字母开头；保留字黑名单防冒充系统账号 */
@@ -319,6 +356,42 @@ export async function loginByUsernamePassword(
   return identity.user
 }
 
+/**
+ * AUTH-V2 C1：忘记密码重置（后台邮箱降级）。
+ * 按用户名定位 + 已绑定邮箱的 RESET 用途验证码 → 替换 USERNAME 密码并吊销全部会话。
+ * 定位失败/未绑邮箱一律按验证码错误口径拒绝（不构成存在性预言）。
+ */
+export async function resetUsernamePassword(input: {
+  username: string
+  code: string
+  newPassword: string
+  now?: Date
+}): Promise<void> {
+  const identity = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'USERNAME', identifier: input.username } },
+    include: { user: { include: { identities: true } } },
+  })
+  if (identity === null || identity.credentialHash === null) {
+    throw new AuthenticationError('验证码错误或已过期')
+  }
+  const emailIdentity = identity.user.identities.find((item) => item.provider === 'EMAIL')
+  if (emailIdentity === undefined) {
+    throw new AuthenticationError('验证码错误或已过期')
+  }
+  await verifyCode({
+    channel: 'EMAIL',
+    target: emailIdentity.identifier,
+    purpose: 'RESET',
+    code: input.code,
+    now: input.now,
+  })
+  await prisma.authIdentity.update({
+    where: { id: identity.id },
+    data: { credentialHash: await hashPassword(input.newPassword) },
+  })
+  await prisma.session.deleteMany({ where: { userId: identity.userId } })
+}
+
 export async function verifyPasswordForUser(
   user: UserWithIdentities,
   phone: string,
@@ -393,6 +466,66 @@ export async function setPassword(input: SetPasswordInput): Promise<void> {
     where: { id: credentialIdentity.id },
     data: { credentialHash: await hashPassword(input.newPassword) },
   })
+}
+
+/* ---------------- AUTH-V2 B2：GitHub OAuth（登录即注册 / 绑定） ---------------- */
+
+export interface GithubProfileInput {
+  githubId: string
+  login: string
+  email: string | null
+}
+
+/** 首登即注册：建 User（displayName=login）+ GITHUB 身份；email 可用且未被占用则附建 EMAIL 身份 */
+export async function loginByGithubProfile(
+  profile: GithubProfileInput,
+): Promise<UserWithIdentities> {
+  const existing = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'GITHUB', identifier: profile.githubId } },
+    include: { user: { include: { identities: true } } },
+  })
+  if (existing !== null) {
+    assertUserActive(existing.user)
+    return existing.user
+  }
+
+  return prisma.user.create({
+    data: {
+      displayName: profile.login.slice(0, 40),
+      identities: {
+        create: [
+          { provider: 'GITHUB', identifier: profile.githubId, verifiedAt: new Date() },
+          ...(await attachableEmailIdentity(profile.email)),
+        ],
+      },
+    },
+    include: { identities: true },
+  })
+}
+
+/** 绑定 GitHub 身份到既有用户（OAuth 回调 bind 模式） */
+export async function bindGithubIdentity(
+  userId: string,
+  profile: GithubProfileInput,
+): Promise<UserWithIdentities> {
+  await ensureIdentityAvailable('GITHUB', profile.githubId)
+  await prisma.authIdentity.create({
+    data: { userId, provider: 'GITHUB', identifier: profile.githubId, verifiedAt: new Date() },
+  })
+  return getUserWithIdentities(userId)
+}
+
+/** 邮箱未被其他账户占用时才附建（GitHub 已验证 primary 邮箱 → verifiedAt=now） */
+async function attachableEmailIdentity(
+  email: string | null,
+): Promise<Array<{ provider: string; identifier: string; verifiedAt: Date }>> {
+  if (email === null || email.length === 0) return []
+  const taken = await prisma.authIdentity.findUnique({
+    where: { provider_identifier: { provider: 'EMAIL', identifier: email } },
+    select: { id: true },
+  })
+  if (taken !== null) return []
+  return [{ provider: 'EMAIL', identifier: email, verifiedAt: new Date() }]
 }
 
 export function assertUserActive(user: { status: string }): void {
@@ -482,13 +615,13 @@ export async function unbindIdentity(userId: string, identityId: string): Promis
     throw new NotFoundError('身份不存在')
   }
 
-  if (identity.provider === 'PHONE' || identity.provider === 'WECHAT') {
-    const remaining = await prisma.authIdentity.count({
-      where: { userId, id: { not: identityId }, provider: { in: ['PHONE', 'WECHAT'] } },
-    })
-    if (remaining === 0) {
-      throw new ConflictError('不能解绑最后一个可登录身份，请先绑定其他登录方式')
-    }
+  // AUTH-V2：五种身份均为可登录身份（PHONE/WECHAT/USERNAME/EMAIL/GITHUB）——
+  // 最后一个身份不可解绑，防止账户自锁
+  const remaining = await prisma.authIdentity.count({
+    where: { userId, id: { not: identityId } },
+  })
+  if (remaining === 0) {
+    throw new ConflictError('不能解绑最后一个可登录身份，请先绑定其他登录方式')
   }
 
   await prisma.authIdentity.delete({ where: { id: identityId } })
@@ -549,7 +682,9 @@ export function toPublicIdentity(identity: {
         ? 'EMAIL'
         : identity.provider === 'USERNAME'
           ? 'USERNAME'
-          : 'WECHAT'
+          : identity.provider === 'GITHUB'
+            ? 'GITHUB'
+            : 'WECHAT'
   return {
     id: identity.id,
     provider,

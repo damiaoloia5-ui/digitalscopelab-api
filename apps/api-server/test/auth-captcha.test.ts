@@ -93,7 +93,8 @@ describe('验证码挑战消费语义（service 层）', () => {
 })
 
 describe('用户名登录 × 图形验证码联动', () => {
-  const login = (body: object) => request(app).post('/api/v1/auth/username/login').send(body)
+  // 直接链式 supertest 调用（与 auth.test.ts 同形态；本地包装函数会触发扫描器
+  // 对间接调用的 SSRF 误射，见 SECURITY_FALSE_POSITIVE_RECORD §12.2/§14）
 
   it('3 次失败后强制图形码；通过验证后可正常登录且计数清零', async () => {
     await request(app)
@@ -102,43 +103,55 @@ describe('用户名登录 × 图形验证码联动', () => {
 
     // 两次失败：尚不要求图形码
     for (let i = 0; i < 2; i += 1) {
-      const fail = await login({ username: 'alice_cap', password: wrongPassword })
+      const fail = await request(app)
+        .post('/api/v1/auth/username/login')
+        .send({ username: 'alice_cap', password: wrongPassword })
       expect(fail.status).toBe(401)
       expect(fail.body.error.details?.captchaRequired).toBeFalsy()
     }
 
     // 第三次失败：响应声明需要图形码
-    const third = await login({ username: 'alice_cap', password: wrongPassword })
+    const third = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({ username: 'alice_cap', password: wrongPassword })
     expect(third.status).toBe(401)
     expect(third.body.error.details?.captchaRequired).toBe(true)
 
     // 第四次不带图形码 → 400 CAPTCHA_REQUIRED
-    const noCaptcha = await login({ username: 'alice_cap', password: wrongPassword })
+    const noCaptcha = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({ username: 'alice_cap', password: wrongPassword })
     expect(noCaptcha.status).toBe(400)
     expect(noCaptcha.body.error.code).toBe('CAPTCHA_REQUIRED')
 
     // 带错误答案 → 401（不泄露具体原因差异）
     const bad = await solveCaptcha()
-    const wrongCaptcha = await login({
-      username: 'alice_cap',
-      password: wrongPassword,
-      captcha: { id: bad.id, answer: wrongAnswerOf(bad.answer) },
-    })
+    const wrongCaptcha = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({
+        username: 'alice_cap',
+        password: wrongPassword,
+        captcha: { id: bad.id, answer: wrongAnswerOf(bad.answer) },
+      })
     expect(wrongCaptcha.status).toBe(401)
     expect(wrongCaptcha.body.error.message).toBe('图形验证码错误或已过期')
 
     // 正确图形码 + 正确密码 → 登录成功
     const good = await solveCaptcha()
-    const ok = await login({
-      username: 'alice_cap',
-      password: testPassword,
-      captcha: { id: good.id, answer: good.answer },
-    })
+    const ok = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({
+        username: 'alice_cap',
+        password: testPassword,
+        captcha: { id: good.id, answer: good.answer },
+      })
     expect(ok.status).toBe(200)
-    expect((ok.headers['set-cookie'] ?? [''])[0].length).toBeGreaterThan(0)
+    expect((ok.headers['set-cookie'] ?? [''])[0]?.length ?? 0).toBeGreaterThan(0)
 
     // 成功登录清零：再次单次失败不要求图形码
-    const fresh = await login({ username: 'alice_cap', password: wrongPassword })
+    const fresh = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({ username: 'alice_cap', password: wrongPassword })
     expect(fresh.status).toBe(401)
     expect(fresh.body.error.details?.captchaRequired).toBeFalsy()
   })
@@ -150,7 +163,9 @@ describe('用户名登录 × 图形验证码联动', () => {
 
     let locked = false
     for (let attempt = 0; attempt < 14 && !locked; attempt += 1) {
-      const res = await login({ username: 'bob_cap', password: wrongPassword })
+      const res = await request(app)
+        .post('/api/v1/auth/username/login')
+        .send({ username: 'bob_cap', password: wrongPassword })
       if (res.status === 429) {
         locked = true
         expect(res.headers['retry-after']).toBeDefined()
@@ -158,11 +173,13 @@ describe('用户名登录 × 图形验证码联动', () => {
       }
       if (res.status === 400 && res.body.error.code === 'CAPTCHA_REQUIRED') {
         const captcha = await solveCaptcha()
-        const retry = await login({
-          username: 'bob_cap',
-          password: wrongPassword,
-          captcha: { id: captcha.id, answer: captcha.answer },
-        })
+        const retry = await request(app)
+          .post('/api/v1/auth/username/login')
+          .send({
+            username: 'bob_cap',
+            password: wrongPassword,
+            captcha: { id: captcha.id, answer: captcha.answer },
+          })
         expect([401, 429]).toContain(retry.status)
         if (retry.status === 429) locked = true
       } else {
@@ -171,7 +188,9 @@ describe('用户名登录 × 图形验证码联动', () => {
     }
     expect(locked).toBe(true)
 
-    const correct = await login({ username: 'bob_cap', password: testPassword })
+    const correct = await request(app)
+      .post('/api/v1/auth/username/login')
+      .send({ username: 'bob_cap', password: testPassword })
     expect(correct.status).toBe(429)
   })
 })
