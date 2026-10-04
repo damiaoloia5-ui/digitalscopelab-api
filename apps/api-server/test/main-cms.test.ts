@@ -209,6 +209,59 @@ describe('Main CMS 发布链与快照读取', () => {
     )
   })
 
+  it('可见性过滤：HIDDEN 服务的动态不入公开快照；生态级动态与服务全量不受影响', async () => {
+    const cookie = await loginAdmin('13822220304')
+
+    await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send(validService('diagram', true))
+    await request(app)
+      .put('/api/v1/admin/main/services')
+      .set('Cookie', cookie)
+      .send({ ...validService('ghost', false), visibility: 'HIDDEN' })
+
+    const putUpdate = (id: string, serviceId: string | null) =>
+      request(app)
+        .put('/api/v1/admin/main/updates')
+        .set('Cookie', cookie)
+        .send({
+          id,
+          date: '2026-10-04',
+          type: 'release',
+          title: { zhCN: 't', enUS: 't' },
+          summary: { zhCN: 's', enUS: 's' },
+          serviceId,
+        })
+    await putUpdate('u-public', 'diagram')
+    await putUpdate('u-hidden', 'ghost')
+    await putUpdate('u-ecosystem', null)
+
+    const publish = await request(app).post('/api/v1/admin/main/publish').set('Cookie', cookie)
+    expect(publish.status).toBe(200)
+
+    const allowed = await request(app)
+      .get('/api/v1/cms/main/published')
+      .set('X-CMS-Token', process.env.CMS_READ_TOKEN ?? 'dev-cms-read-token')
+    expect(allowed.status).toBe(200)
+    const bundle = allowed.body.data as {
+      bundle: {
+        services: Array<{ id: string }>
+        updates: Array<{ id: string }>
+      }
+    }
+    // HIDDEN 服务本身仍入 bundle（消费端按 visibility 自行过滤），
+    // 但其动态被快照排除；serviceId=null 的生态级动态保留
+    expect(bundle.bundle.services.map((service) => service.id).sort()).toEqual([
+      'diagram',
+      'ghost',
+    ])
+    expect(bundle.bundle.updates.map((update) => update.id).sort()).toEqual([
+      'u-ecosystem',
+      'u-public',
+    ])
+  })
+
   it('Webhook：HMAC 签名送达哑接收器；失败响应 → 记录 FAILED', async () => {
     await startWebhookReceiver()
     process.env.MAIN_PUBLISH_WEBHOOK_URL = `http://127.0.0.1:${webhookPort}/rebuild`

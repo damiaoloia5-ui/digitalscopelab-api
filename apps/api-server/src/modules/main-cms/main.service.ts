@@ -544,6 +544,15 @@ async function validateForPublish(): Promise<MainContentBundle> {
       issues.push(`更新 ${update.id} 引用了不存在的 serviceId：${update.serviceId}`)
     }
   }
+  // 公开快照可见性过滤：HIDDEN/INTERNAL 服务的动态不入 bundle（serviceId=null
+  // 的生态级动态不受影响）。校验仍基于全量数据（悬空引用须报错），
+  // 过滤只发生在快照组装——管理端始终可见全量。
+  const publicServiceIds = new Set(
+    services.filter((service) => service.visibility === 'PUBLIC').map((service) => service.id),
+  )
+  const publishableUpdates = updates.filter(
+    (update) => update.serviceId === null || publicServiceIds.has(update.serviceId),
+  )
   const groupIds = new Set(groups.map((group) => group.id))
   for (const tool of tools.tools) {
     if (!groupIds.has(tool.groupId)) {
@@ -589,7 +598,7 @@ async function validateForPublish(): Promise<MainContentBundle> {
       visibility: tool.visibility,
       order: tool.order,
     })),
-    updates: updates.map((update) => ({
+    updates: publishableUpdates.map((update) => ({
       id: update.id,
       date: update.date,
       type: update.type,
