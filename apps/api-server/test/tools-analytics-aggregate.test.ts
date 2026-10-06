@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import {
+  TOOL_SLUGS,
   aggregateAccessEntries,
   deviceClassOf,
   siteDailyVisitors,
@@ -142,5 +143,45 @@ describe('siteDailyVisitors', () => {
     const visitors = siteDailyVisitors(fixtureEntries(), { salt: 'test-salt' })
     expect(visitors.get('2026-09-28')).toBe(4)
     expect(visitors.get('2026-09-27')).toBe(4)
+  })
+})
+
+describe('W1.1/C14：5xx 分桶与 slug 清单补齐', () => {
+  const LOG = [
+    '203.0.113.9 - - [06/Oct/2026:01:00:00 +0000] "GET /tools/json HTTP/1.1" 500 512 "-" "Mozilla/5.0 Chrome"',
+    '203.0.113.9 - - [06/Oct/2026:01:00:30 +0000] "GET /tools/json HTTP/1.1" 503 512 "-" "Mozilla/5.0 Chrome"',
+    '203.0.113.9 - - [06/Oct/2026:01:01:00 +0000] "GET /tools/yaml HTTP/1.1" 200 512 "-" "Mozilla/5.0 Chrome"',
+    '203.0.113.9 - - [06/Oct/2026:01:01:30 +0000] "GET /tools/url HTTP/1.1" 200 512 "-" "Mozilla/5.0 Chrome"',
+    '203.0.113.9 - - [06/Oct/2026:01:02:00 +0000] "GET /tools/hash HTTP/1.1" 404 512 "-" "Mozilla/5.0 Chrome"',
+    '203.0.113.9 - - [06/Oct/2026:01:02:30 +0000] "GET /tools/nonexistent HTTP/1.1" 500 512 "-" "Mozilla/5.0 Chrome"',
+  ].join('\n')
+  const rows = aggregateAccessEntries(parseAccessLog(LOG).entries)
+
+  it('5xx 计入 serverErrorCount（json=2：500+503）', () => {
+    const json = rowOf(rows, '2026-10-06', 'json', 'desktop')
+    expect(json?.serverErrorCount).toBe(2)
+    expect(json?.pageViews).toBe(2)
+    expect(json?.notFoundCount).toBe(0)
+  })
+
+  it('404 仍计 notFoundCount，不混入 5xx（hash：404=1/5xx=0）', () => {
+    const hash = rowOf(rows, '2026-10-06', 'hash', 'desktop')
+    expect(hash?.notFoundCount).toBe(1)
+    expect(hash?.serverErrorCount).toBe(0)
+  })
+
+  it('V2 三工具 slug（yaml/url/hash）进各自桶而非 other', () => {
+    expect(rowOf(rows, '2026-10-06', 'yaml', 'desktop')).toBeDefined()
+    expect(rowOf(rows, '2026-10-06', 'url', 'desktop')).toBeDefined()
+    expect(rowOf(rows, '2026-10-06', 'hash', 'desktop')).toBeDefined()
+    const other = rowOf(rows, '2026-10-06', 'other', 'desktop')
+    expect(other?.serverErrorCount).toBe(1) // 未注册 slug 的 500 归 other
+  })
+
+  it('TOOL_SLUGS 覆盖 11 工具（与 tools 仓 registry 同步）', () => {
+    expect(TOOL_SLUGS).toHaveLength(11)
+    expect(TOOL_SLUGS).toContain('yaml')
+    expect(TOOL_SLUGS).toContain('url')
+    expect(TOOL_SLUGS).toContain('hash')
   })
 })

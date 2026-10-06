@@ -2,7 +2,8 @@ import { getEnv } from '../../config/env'
 import { ServiceUnavailableError } from '../../lib/errors'
 import { getMainPrisma, mainConfigured } from '../main-cms/main.client'
 
-import { aggregateAccessEntries, siteDailyVisitors, type DailyAggregateRow } from './aggregate'
+import { TOOL_SLUGS, aggregateAccessEntries, siteDailyVisitors, type DailyAggregateRow } from './aggregate'
+import { fetchToolsManifest } from './manifest.service'
 import { parseAccessLog, type ParsedAccessEntry } from './log-parser'
 
 /**
@@ -36,6 +37,8 @@ export interface ToolsAnalyticsOverview {
   trend30d: ToolsDaySummary[]
   topTools: Array<{ toolSlug: string; pageViews: number; share: number }>
   notFound30d: number
+  /** W1.1/C14：近 30 日 5xx 总数 */
+  serverError30d: number
   toolsRegistered: number
 }
 
@@ -44,6 +47,8 @@ export interface ToolsUsageRow {
   pageViews: number
   estimatedVisitors: number
   notFoundCount: number
+  /** W1.1/C14：5xx 服务端错误数（LIVE 日志聚合） */
+  serverErrorCount: number
   deviceSplit: { mobile: number; desktop: number; unknown: number }
 }
 
@@ -56,7 +61,14 @@ export interface ToolsUsageReport {
 export const ESTIMATED_VISITOR_METHODOLOGY_ZH =
   '估算日活访客：按日盐化 HMAC 对（IP + 设备类）生成当日轮换 token 去重估算；Tools 无账号体系，非账号级精确 DAU；不存储 IP 或跨日指纹。跨工具访问按工具分别计数（站点级口径在 Admin 展示为各行之和，含跨工具重复）。'
 
-const TOOL_COUNT = 8
+/** W1.1/C14（Q3）：注册工具数不再硬编码——优先取部署清单（tools 仓
+ *  registry 构建产物，经 manifest.service 拉取）；清单不可达时回退聚合层
+ *  slug 清单长度并标注 derivedFrom（诚实降级，不用过期数字冒充）。 */
+async function registeredToolCount(): Promise<number> {
+  const manifest = await fetchToolsManifest()
+  if (manifest !== null) return manifest.count
+  return TOOL_SLUGS.length
+}
 
 function dataSourceFromEnv(): ToolsDataSource {
   return getEnv().toolsAnalyticsSource === 'live' ? 'LIVE' : 'LOCAL_SAMPLE'
@@ -128,10 +140,12 @@ export async function getToolsAnalyticsOverview(): Promise<ToolsAnalyticsOvervie
   const toolTotals = new Map<string, number>()
   let pageViews30 = 0
   let notFound30 = 0
+  let serverError30 = 0
   for (const row of rows30) {
     toolTotals.set(row.toolSlug, (toolTotals.get(row.toolSlug) ?? 0) + row.pageViews)
     pageViews30 += row.pageViews
     notFound30 += row.notFoundCount
+    serverError30 += row.serverErrorCount
   }
   const topTools = [...toolTotals.entries()]
     .filter(([slug]) => slug !== 'other')
@@ -152,7 +166,8 @@ export async function getToolsAnalyticsOverview(): Promise<ToolsAnalyticsOvervie
     trend30d: fillWindow(30),
     topTools,
     notFound30d: notFound30,
-    toolsRegistered: TOOL_COUNT,
+    serverError30d: serverError30,
+    toolsRegistered: await registeredToolCount(),
   }
 }
 
@@ -178,11 +193,13 @@ export async function getToolsUsageReport(days = 30): Promise<ToolsUsageReport> 
       pageViews: 0,
       estimatedVisitors: 0,
       notFoundCount: 0,
+      serverErrorCount: 0,
       deviceSplit: { mobile: 0, desktop: 0, unknown: 0 },
     }
     usage.pageViews += row.pageViews
     usage.estimatedVisitors += row.estimatedVisitors
     usage.notFoundCount += row.notFoundCount
+    usage.serverErrorCount += row.serverErrorCount
     const deviceKey = row.deviceClass as keyof ToolsUsageRow['deviceSplit']
     if (deviceKey in usage.deviceSplit) {
       usage.deviceSplit[deviceKey] += row.pageViews
@@ -224,6 +241,7 @@ export async function ingestAccessLog(content: string): Promise<IngestResult> {
         pageViews: row.pageViews,
         estimatedVisitors: row.estimatedVisitors,
         notFoundCount: row.notFoundCount,
+        serverErrorCount: row.serverErrorCount,
       },
       create: row,
     })

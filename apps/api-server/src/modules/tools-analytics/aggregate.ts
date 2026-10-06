@@ -22,6 +22,9 @@ export const TOOL_SLUGS: readonly string[] = [
   'markdown',
   'timestamp',
   'cron',
+  'yaml',
+  'url',
+  'hash',
 ] as const
 
 export interface DailyAggregateRow {
@@ -32,6 +35,8 @@ export interface DailyAggregateRow {
   pageViews: number
   estimatedVisitors: number
   notFoundCount: number
+  /** W1.1/C14：5xx 服务端错误数（按日×工具×设备类分桶） */
+  serverErrorCount: number
 }
 
 export interface AggregateOptions {
@@ -131,6 +136,7 @@ export function aggregateAccessEntries(
       deviceClass: DailyAggregateRow['deviceClass']
       pageViews: number
       notFoundCount: number
+      serverErrorCount: number
       visitors: Set<string>
     }
   >()
@@ -149,10 +155,12 @@ export function aggregateAccessEntries(
       deviceClass: device,
       pageViews: 0,
       notFoundCount: 0,
+      serverErrorCount: 0,
       visitors: new Set<string>(),
     }
     bucket.pageViews += 1
     if (entry.status === 404) bucket.notFoundCount += 1
+    if (entry.status >= 500 && entry.status <= 599) bucket.serverErrorCount += 1
     bucket.visitors.add(visitorToken(salt, date, entry.ip, device))
     buckets.set(bucketKey, bucket)
   }
@@ -165,6 +173,7 @@ export function aggregateAccessEntries(
       pageViews: bucket.pageViews,
       estimatedVisitors: bucket.visitors.size,
       notFoundCount: bucket.notFoundCount,
+      serverErrorCount: bucket.serverErrorCount,
     }))
     .sort((a, b) =>
       a.date === b.date ? a.toolSlug.localeCompare(b.toolSlug) : a.date.localeCompare(b.date),

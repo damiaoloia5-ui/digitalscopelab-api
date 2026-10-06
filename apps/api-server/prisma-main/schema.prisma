@@ -124,7 +124,7 @@ model MainPublishRecord {
 model ToolDailyAggregate {
   /// YYYY-MM-DD（服务器本地日期，按天聚合键）
   date              String
-  /// home / json / jwt / base64 / uuid / regex / markdown / timestamp / cron / other
+  /// home / json / jwt / base64 / uuid / regex / markdown / timestamp / cron / yaml / url / hash / other
   toolSlug          String
   /// UA 粗分类：mobile / desktop / unknown
   deviceClass       String
@@ -133,6 +133,8 @@ model ToolDailyAggregate {
   estimatedVisitors Int
   /// 该分组的 404 响应数
   notFoundCount     Int
+  /// 该分组的 5xx 服务端错误数（W1.1/C14，additive 默认 0——存量行语义=未知聚合期无记录）
+  serverErrorCount  Int @default(0)
 
   @@id([date, toolSlug, deviceClass])
   @@index([date])

@@ -19,6 +19,7 @@ import { mainAdminRouter, mainCmsPublicRouter } from '../modules/main-cms/main.r
 import { mainRebuildRouter } from '../modules/main-cms/main-rebuild.routes'
 import { createIntelligenceAdminRouter } from '../modules/intelligence/intelligence.routes'
 import { toolsAdminRouter } from '../modules/tools-analytics/tools-analytics.routes'
+import { ecoOverviewRouter } from '../modules/overview/eco-overview.routes'
 import { openAdminRouter, openCmsPublicRouter } from '../modules/open/open.routes'
 import { openDownloadRouter } from '../modules/open/open-download.routes'
 import { openRebuildRouter } from '../modules/open/open-rebuild.routes'
@@ -96,7 +97,7 @@ apiV1Router.get('/', (_req, res) => {
       { method: 'PATCH', path: '/api/v1/diagrams/:id', summary: '更新图表（标题/文档）' },
       { method: 'DELETE', path: '/api/v1/diagrams/:id', summary: '删除图表（软删）' },
       { method: 'GET', path: '/api/v1/admin/overview', summary: '运营总览（需管理员）' },
-      { method: 'GET', path: '/api/v1/admin/users', summary: '用户列表（搜索/分页，脱敏）' },
+      { method: 'GET', path: '/api/v1/admin/users', summary: '用户列表（搜索/分页，管理员可见完整标识）' },
       { method: 'PATCH', path: '/api/v1/admin/users/:id/status', summary: '封禁/解封用户' },
       { method: 'GET', path: '/api/v1/admin/projects', summary: '全部项目列表' },
       { method: 'GET', path: '/api/v1/admin/logs', summary: '管理员操作审计（含 product 维度）' },
@@ -300,6 +301,8 @@ apiV1Router.use('/hooks/main', mainRebuildRouter)
 apiV1Router.use('/admin/intelligence', createIntelligenceAdminRouter())
 // Round-2 §11：Admin Tools 运营/分析（只读日聚合，LOCAL_SAMPLE/LIVE 诚实标记）
 apiV1Router.use('/admin/tools', toolsAdminRouter)
+// W1.1 Phase 1 / Task C：生态健康概览（只读六面状态卡，60s 缓存）
+apiV1Router.use('/admin/overview/eco', ecoOverviewRouter)
 // Open 开源台（ADR-030）：管理端 + 构建期公开态 + 匿名下载 + 重建接收端
 apiV1Router.use('/admin/open', openAdminRouter)
 apiV1Router.use('/cms/open', openCmsPublicRouter)

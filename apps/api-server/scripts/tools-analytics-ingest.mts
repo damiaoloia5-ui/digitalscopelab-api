@@ -52,6 +52,7 @@ try {
         pageViews: row.pageViews,
         estimatedVisitors: row.estimatedVisitors,
         notFoundCount: row.notFoundCount,
+        serverErrorCount: row.serverErrorCount,
       },
       create: row,
     })

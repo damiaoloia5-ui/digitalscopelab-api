@@ -37,7 +37,7 @@ model AuthIdentity {
   userId         String
   /// PHONE | WECHAT | EMAIL
   provider       String
-  /// 手机号 / openid / 邮箱（原始值存储，展示层一律脱敏）
+  /// 手机号 / openid / 邮箱（原始值存储；管理员面按 Round-2 §9 契约完整展示）
   identifier     String
   /// 仅 PHONE 使用（手机号 + 密码登录），argon2id
   credentialHash String?

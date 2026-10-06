@@ -13,7 +13,8 @@ import { logAdminAction } from './audit'
  *
  * 安全约束：
  * - 路由层 requireAdmin 把关（本服务不再重复检查）；
- * - 一切展示遵循脱敏原则（手机号/邮箱/openid 均脱敏）；
+ * - Round-2 §9 数据可见性契约：管理员面返回完整业务标识（手机号/邮箱/
+ *   微信 union id）——管理与排障需要真实值（W1.1/C11 对齐注释与行为）；
  * - 管理员写操作全部记录 AdminActionLog。
  */
 
