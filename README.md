@@ -1,6 +1,8 @@
 # DigitalScopeLab API（统一 API 服务）
 
-DigitalScopeLab 生态的统一后端（当前版本 **0.12**），部署于
+> 生态当前状态与本轮验收边界：[工作区当前状态](../../docs/ECOSYSTEM_CURRENT_STATE.md)（2026-10-08）；历史记录不代表今天的生产状态。
+
+DigitalScopeLab 生态的统一后端（版本以 package.json 为准），部署于
 `api.digitalscopelab.com`（PM2 `dsl-platform-api`，端口 3000；该域名保留为
 未来生态 Public API / Gateway 入口）。本仓经 git filter-repo 自原
 digitalscopelab-platform 抽取（ADR-026，相关路径历史保留），并承载生态
@@ -19,7 +21,12 @@ digitalscopelab-platform 抽取（ADR-026，相关路径历史保留），并承
 | 埋点（白名单事件批次）                                                      | `/api/v1/analytics/events`      | SQLite                                            |
 | 媒体公读                                                                    | `/api/v1/media/:key`            | 文件系统（内容寻址 key）                          |
 
-模块隔离：`BLOG_DATABASE_URL` / `MAIN_DATABASE_URL` 未配置时对应模块 503，
+Open 的 `/api/v1/admin/open/*`、`/api/v1/cms/open/published` 和 `/api/v1/open/dl/*`
+由第四个 Prisma 客户端 prisma-open / MySQL dsl_open 提供；新增任务迁移和 worker
+协议见 [本轮操作说明](docs/ECOSYSTEM-CLOSURE-20261008.md)。Tools 统计在 dsl_main，
+Intelligence 运营面经 HTTP 代理，不与其数据库跨仓耦合。
+
+模块隔离：`BLOG_DATABASE_URL` / `MAIN_DATABASE_URL` / `OPEN_DATABASE_URL` 未配置时对应模块 503，
 Diagram 主服务不受影响。生产环境 env 校验 fail-fast（CORS_ORIGINS /
 AUTH_PEPPER / CMS_READ_TOKEN 强制）。
 
@@ -32,6 +39,7 @@ digitalscopelab-api/
 │       ├── prisma/            Diagram SQLite schema + 迁移
 │       ├── prisma-blog/       dsl_blog 受控镜像（generate-only，ADR-023）
 │       ├── prisma-main/       dsl_main schema（本仓所有权）
+│       ├── prisma-open/       dsl_open schema + 增量迁移（本仓所有权）
 │       └── test/              集成测试（SQLite + MySQL 测试库）
 ├── packages/
 │   ├── types/                 API 契约类型（所有者）

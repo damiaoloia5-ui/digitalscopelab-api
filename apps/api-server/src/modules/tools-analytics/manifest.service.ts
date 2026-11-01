@@ -36,27 +36,37 @@ export interface ToolsManifest {
 
 let cache: { at: number; manifest: ToolsManifest | null } | null = null
 
-function validateManifest(payload: unknown): ToolsManifest | null {
+export function validateManifest(payload: unknown): ToolsManifest | null {
   if (typeof payload !== 'object' || payload === null) return null
   const candidate = payload as Partial<ToolsManifest>
   if (
     typeof candidate.version !== 'string' ||
     typeof candidate.buildTime !== 'string' ||
     typeof candidate.count !== 'number' ||
+    !Number.isInteger(candidate.count) ||
+    candidate.count < 0 ||
+    !Number.isFinite(Date.parse(candidate.buildTime)) ||
     !Array.isArray(candidate.tools) ||
     candidate.tools.length !== candidate.count
   ) {
     return null
   }
+  const slugs = new Set<string>()
   for (const tool of candidate.tools) {
     if (
       typeof tool?.slug !== 'string' ||
       typeof tool.nameZh !== 'string' ||
       typeof tool.nameEn !== 'string' ||
-      typeof tool.category !== 'string'
+      typeof tool.category !== 'string' ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tool.slug) ||
+      ['home', 'other'].includes(tool.slug) ||
+      slugs.has(tool.slug) ||
+      !tool.nameZh.trim() ||
+      !tool.nameEn.trim()
     ) {
       return null
     }
+    slugs.add(tool.slug)
   }
   return {
     version: candidate.version,
@@ -67,25 +77,24 @@ function validateManifest(payload: unknown): ToolsManifest | null {
 }
 
 /** 拉取部署清单（进程内缓存 10 分钟）；任何失败返回 null——调用方按
- *  诚实降级处理（回退聚合 slug 数并标注派生来源），绝不抛错阻塞运营面 */
+ *  诚实降级为未知；写侧必须拒绝无清单导入。 */
 export async function fetchToolsManifest(forceRefresh = false): Promise<ToolsManifest | null> {
   if (!forceRefresh && cache !== null && Date.now() - cache.at < CACHE_TTL_MS) {
     return cache.manifest
   }
-  const useLocalReviewEndpoint =
-    getEnv().nodeEnv !== 'production' && process.env.TOOLS_MANIFEST_DEV === '1'
   let manifest: ToolsManifest | null = null
   try {
     // 双冻结端点：env 只做布尔选择，URL 恒为字面量（SSRF 面结构级封死）
-    const response = useLocalReviewEndpoint
-      ? await fetch('http://localhost:5176/tools-manifest.json', {
-          redirect: 'error',
-          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        })
-      : await fetch('https://tools.digitalscopelab.com/tools-manifest.json', {
-          redirect: 'error',
-          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        })
+    const response =
+      process.env.TOOLS_MANIFEST_DEV === '1' && !getEnv().isProductionLike
+        ? await fetch('http://localhost:5176/tools-manifest.json', {
+            redirect: 'error',
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          })
+        : await fetch('https://tools.digitalscopelab.com/tools-manifest.json', {
+            redirect: 'error',
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          })
     if (!response.ok) {
       logger.warn('tools-manifest: 拉取非 200', { status: response.status })
     } else {

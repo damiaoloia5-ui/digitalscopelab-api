@@ -1,10 +1,9 @@
 import { z } from 'zod'
 import type { Prisma } from '@prisma-open/client'
 
-import { getEnv } from '../../config/env'
 import { ConflictError, NotFoundError, ValidationError } from '../../lib/errors'
 import { logger } from '../../lib/logger'
-import { signDslWebhook } from '../../lib/webhook'
+import { enqueueOpenDeployment } from './deployment.service'
 
 import { logAdminAction } from '../admin/audit'
 import { getOpenPrisma } from './open.client'
@@ -19,8 +18,8 @@ import { buildStorageKey, removeArtifactFile, removeOpenTree } from './artifact-
  *   （无快照表，逐项目/逐版本发布语义）；
  * - 发布不变式在服务端强制：项目上架必须有 ≥1 已上架版本且该版本 ≥1 文件
  *   ——公开站上永远"有点可下"（铁律 12）；
- * - 影响公开态的管理变更完成后自动触发重建 Webhook（fire-and-forget，
- *   triggerOpenRebuild 永不抛错）；另有手动 POST /admin/open/rebuild。
+ * - 影响公开态的管理变更完成后持久化部署任务；队列失败明确报错，
+ *   执行端会重新对账已保存内容；另有手动 POST /admin/open/rebuild。
  */
 
 export interface LocalizedText {
@@ -156,38 +155,14 @@ function parseJsonArraySafe(value: string | null, field: string, rowId: string):
 
 const localizedJson = (value: LocalizedText): string => JSON.stringify(value)
 
-/* ---------------- 重建 Webhook（发送端） ---------------- */
+/* ---------------- 持久化重建队列 ---------------- */
 
 /**
- * 触发前台重建（HMAC 签名，与 Main/Blog 同约定）。
- * 绝不抛错：Webhook 失败只记日志——数据已落库，重建可经手动 /admin/open/rebuild 重试。
+ * 内容写入后排队；失败向调用者报告，执行端也会对账已保存内容。
+ * 手动重建允许为相同内容构建新版源码，但不重复创建正在执行的任务。
  */
-export async function triggerOpenRebuild(reason: string): Promise<void> {
-  const env = getEnv()
-  if (env.openPublishWebhookUrl === null) return
-  const secret = env.openPublishWebhookSecretNext ?? env.openPublishWebhookSecret
-  if (secret === null) return
-
-  const payload = JSON.stringify({ reason, triggeredAt: new Date().toISOString() })
-  const headers = signDslWebhook(secret, String(Math.floor(Date.now() / 1000)), payload)
-  try {
-    const response = await fetch(env.openPublishWebhookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: payload,
-      signal: AbortSignal.timeout(10_000),
-    })
-    if (!response.ok) {
-      logger.warn('open_rebuild_webhook_failed', { reason, status: response.status })
-      return
-    }
-    logger.info('open_rebuild_webhook_sent', { reason })
-  } catch (error) {
-    logger.warn('open_rebuild_webhook_error', {
-      reason,
-      error: error instanceof Error ? error.message : String(error),
-    })
-  }
+export async function triggerOpenRebuild(reason: string) {
+  return enqueueOpenDeployment(reason, undefined, { rebuildVerified: reason === 'admin.manual' })
 }
 
 /* ---------------- 项目 ---------------- */
@@ -421,7 +396,7 @@ export async function updateProject(adminId: string, id: string, input: ProjectP
   const detail = await getProject(id)
   // slug 或介绍内容变化影响公开 URL/页面 → 已上架项目触发重建
   if (existing.status === 'PUBLISHED') {
-    void triggerOpenRebuild('project.update')
+    await triggerOpenRebuild('project.update')
   }
   return detail
 }
@@ -444,7 +419,7 @@ export async function deleteProject(adminId: string, id: string) {
     targetId: existing.slug,
   })
   if (existing.status === 'PUBLISHED') {
-    void triggerOpenRebuild('project.delete')
+    await triggerOpenRebuild('project.delete')
   }
 }
 
@@ -485,7 +460,7 @@ export async function publishProject(adminId: string, id: string) {
     targetType: 'open.project',
     targetId: row.slug,
   })
-  void triggerOpenRebuild('project.publish')
+  await triggerOpenRebuild('project.publish')
   return getProject(id)
 }
 
@@ -502,7 +477,7 @@ export async function unpublishProject(adminId: string, id: string) {
     targetId: existing.slug,
   })
   if (existing.status === 'PUBLISHED') {
-    void triggerOpenRebuild('project.unpublish')
+    await triggerOpenRebuild('project.unpublish')
   }
   return getProject(id)
 }
@@ -567,7 +542,7 @@ export async function updateRelease(adminId: string, releaseId: string, input: R
     existing.status === 'PUBLISHED' &&
     (input.changelog !== undefined || input.channel !== undefined)
   ) {
-    void triggerOpenRebuild('release.update')
+    await triggerOpenRebuild('release.update')
   }
   return getProject(existing.projectId)
 }
@@ -592,7 +567,7 @@ export async function deleteRelease(adminId: string, releaseId: string) {
     targetId: `${existing.project.slug}@${existing.version}`,
   })
   if (existing.status === 'PUBLISHED') {
-    void triggerOpenRebuild('release.delete')
+    await triggerOpenRebuild('release.delete')
   }
   return getProject(existing.project.id)
 }
@@ -619,7 +594,7 @@ export async function publishRelease(adminId: string, releaseId: string) {
     targetType: 'open.release',
     targetId: existing.version,
   })
-  void triggerOpenRebuild('release.publish')
+  await triggerOpenRebuild('release.publish')
   return getProject(existing.projectId)
 }
 
@@ -639,7 +614,7 @@ export async function unpublishRelease(adminId: string, releaseId: string) {
     targetId: existing.version,
   })
   if (existing.status === 'PUBLISHED') {
-    void triggerOpenRebuild('release.unpublish')
+    await triggerOpenRebuild('release.unpublish')
   }
   return getProject(existing.projectId)
 }
@@ -724,7 +699,7 @@ export async function attachArtifact(
     detail: { filename, size: stored.size, sha256: stored.sha256 },
   })
   if (release.status === 'PUBLISHED') {
-    void triggerOpenRebuild('artifact.upload')
+    await triggerOpenRebuild('artifact.upload')
   }
   return getProject(release.projectId)
 }
@@ -749,7 +724,7 @@ export async function detachArtifact(adminId: string, artifactId: string) {
     targetId: artifact.filename,
   })
   if (artifact.release.status === 'PUBLISHED') {
-    void triggerOpenRebuild('artifact.delete')
+    await triggerOpenRebuild('artifact.delete')
   }
   return getProject(artifact.release.projectId)
 }
@@ -781,7 +756,7 @@ export async function createSourceFile(adminId: string, projectId: string, input
     detail: { path: input.path },
   })
   if (project.status === 'PUBLISHED') {
-    void triggerOpenRebuild('source-file.create')
+    await triggerOpenRebuild('source-file.create')
   }
   return getProject(projectId)
 }
@@ -822,7 +797,7 @@ export async function updateSourceFile(adminId: string, fileId: string, input: S
     detail: { path: input.path },
   })
   if (project?.status === 'PUBLISHED') {
-    void triggerOpenRebuild('source-file.update')
+    await triggerOpenRebuild('source-file.update')
   }
   return existing.projectId
 }
@@ -842,7 +817,7 @@ export async function deleteSourceFile(adminId: string, fileId: string) {
     detail: { path: existing.path },
   })
   if (project?.status === 'PUBLISHED') {
-    void triggerOpenRebuild('source-file.delete')
+    await triggerOpenRebuild('source-file.delete')
   }
   return project !== null ? getProject(project.id) : null
 }
@@ -883,8 +858,9 @@ function toPublicProject(row: ProjectRow) {
 }
 
 /** 公开态全量（构建期快照唯一来源；仅 PUBLISHED 项目/版本，含聚合计数） */
-export async function getPublishedOpenBundle(): Promise<OpenPublishedBundle> {
-  const open = getOpenPrisma()
+export async function getPublishedOpenBundle(
+  open: Pick<Prisma.TransactionClient, 'openProject'> = getOpenPrisma(),
+): Promise<OpenPublishedBundle> {
   const rows = (await open.openProject.findMany({
     where: { status: 'PUBLISHED' },
     orderBy: [{ order: 'asc' }, { updatedAt: 'desc' }],

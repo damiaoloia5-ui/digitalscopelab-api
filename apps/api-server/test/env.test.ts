@@ -6,6 +6,17 @@ const base = { DATABASE_URL: 'file:./data/test.db' }
 const realPepper = 'unit-test-pepper-0123456789abcdef'
 
 describe('parseAndValidateEnv', () => {
+  it('treats blank optional database URLs as unconfigured for independent health probes', () => {
+    const env = parseAndValidateEnv({
+      ...base,
+      BLOG_DATABASE_URL: ' ',
+      MAIN_DATABASE_URL: '',
+      OPEN_DATABASE_URL: ' ',
+    })
+    expect(env.blogDatabaseUrl).toBeNull()
+    expect(env.mainDatabaseUrl).toBeNull()
+    expect(env.openDatabaseUrl).toBeNull()
+  })
   it('开发环境提供合理缺省值', () => {
     const env = parseAndValidateEnv({ ...base, NODE_ENV: 'development' })
 

@@ -3,9 +3,10 @@ import { Router } from 'express'
 import { APP_VERSION } from '@digitalscopelab/config'
 import { prisma } from '../../lib/prisma'
 import { logger } from '../../lib/logger'
-import { getEnv } from '../../config/env'
 import { getMainPrisma, mainConfigured } from '../main-cms/main.client'
 import { getBlogPrisma, blogConfigured } from '../blog/blog.client'
+import { getOpenPrisma, openConfigured } from '../open/open.client'
+import { intelligenceHealth, toolsHealth, withinDeadline } from './health'
 import { proxyIntelligence } from '../intelligence/intelligence.proxy'
 import { fetchToolsManifest } from '../tools-analytics/manifest.service'
 import { getToolsAnalyticsOverview } from '../tools-analytics/tools-analytics.service'
@@ -50,13 +51,23 @@ async function diagramCard(): Promise<EcoOverviewCard> {
     }
   } catch (error) {
     logger.warn('eco-overview: diagram 查询失败', { err: error })
-    return { id: 'diagram', status: 'degraded', detail: 'SQLite 不可达', asOf: new Date().toISOString() }
+    return {
+      id: 'diagram',
+      status: 'degraded',
+      detail: 'SQLite 不可达',
+      asOf: new Date().toISOString(),
+    }
   }
 }
 
 async function blogCard(): Promise<EcoOverviewCard> {
   if (!blogConfigured()) {
-    return { id: 'blog', status: 'unknown', detail: 'BLOG_DATABASE_URL 未配置', asOf: new Date().toISOString() }
+    return {
+      id: 'blog',
+      status: 'unknown',
+      detail: 'BLOG_DATABASE_URL 未配置',
+      asOf: new Date().toISOString(),
+    }
   }
   try {
     const blogPrisma = getBlogPrisma()
@@ -73,7 +84,12 @@ async function blogCard(): Promise<EcoOverviewCard> {
     }
   } catch (error) {
     logger.warn('eco-overview: blog 查询失败', { err: error })
-    return { id: 'blog', status: 'degraded', detail: 'dsl_blog 不可达', asOf: new Date().toISOString() }
+    return {
+      id: 'blog',
+      status: 'degraded',
+      detail: 'dsl_blog 不可达',
+      asOf: new Date().toISOString(),
+    }
   }
 }
 
@@ -81,12 +97,14 @@ async function toolsCard(): Promise<EcoOverviewCard> {
   const manifest = await fetchToolsManifest()
   let dataSource = 'unknown'
   let trendInfo = ''
+  let lastDate: string | null = null
   try {
     const overview = await getToolsAnalyticsOverview()
     dataSource = overview.dataSource
+    lastDate = overview.coverage.lastDate
     const today = overview.today
     if (today !== null) {
-      trendInfo = ` · 今日 PV ${today.pageViews}/UV ${today.estimatedVisitors}`
+      trendInfo = ` · 今日 PV ${today.pageViews}/分组访客估算 ${today.estimatedVisitors}`
     }
   } catch {
     /* analytics 未配置（MAIN_DATABASE_URL 缺失）→ 只报 manifest 面 */
@@ -94,16 +112,21 @@ async function toolsCard(): Promise<EcoOverviewCard> {
   if (manifest === null) {
     return {
       id: 'tools',
-      status: dataSource === 'live' ? 'degraded' : 'unknown',
+      status: toolsHealth(false, dataSource, lastDate, Date.now()),
       detail: `清单不可达 · 数据源 ${dataSource}${trendInfo}`,
       asOf: new Date().toISOString(),
     }
   }
   return {
     id: 'tools',
-    status: 'up',
-    detail: `${manifest.count} 个工具（v${manifest.version}，构建 ${manifest.buildTime}）· 数据源 ${dataSource}${trendInfo}`,
-    metrics: { tools: manifest.count, version: manifest.version, buildTime: manifest.buildTime, dataSource },
+    status: toolsHealth(true, dataSource, lastDate, Date.now()),
+    detail: `${manifest.count} 个工具（v${manifest.version}，构建 ${manifest.buildTime}）· 数据源 ${dataSource} · 最近数据日 ${lastDate ?? '无数据'}${trendInfo}`,
+    metrics: {
+      tools: manifest.count,
+      version: manifest.version,
+      buildTime: manifest.buildTime,
+      dataSource,
+    },
     asOf: new Date().toISOString(),
   }
 }
@@ -129,32 +152,47 @@ async function intelligenceCard(): Promise<EcoOverviewCard> {
         asOf: new Date().toISOString(),
       }
     }
-    const body = result.body as {
-      data?: {
-        sources?: { active?: number; total?: number }
-        sourceHealth?: Array<{ lastFetchedAt?: string; health?: string }>
+    const staleMs = Number(process.env.ECO_INTELLIGENCE_STALE_MINUTES ?? '90') * 60_000
+    const health = intelligenceHealth(result.body, Date.now(), staleMs)
+    if (health === null) {
+      return {
+        id: 'intelligence',
+        status: 'unknown',
+        detail: '上游数据契约或新鲜度配置无效',
+        asOf: new Date().toISOString(),
       }
     }
-    const sources = body.data?.sources
-    const activeSources = sources?.active ?? sources?.total ?? 0
-    const healthList = body.data?.sourceHealth ?? []
-    const lastFetch = healthList
-      .map((s) => s.lastFetchedAt)
-      .filter((t): t is string => typeof t === 'string')
-      .sort()
-      .pop()
-    const failedCount = healthList.filter((s) => s.health === 'FAILED' || s.health === 'FUSED').length
-    const status: EcoOverviewCard['status'] = failedCount === 0 ? 'up' : 'degraded'
+    const {
+      status,
+      activeSources,
+      totalSources,
+      failedSources,
+      staleSources,
+      unobservedSources,
+      lastFetch,
+    } = health
     return {
       id: 'intelligence',
       status,
-      detail: `${activeSources} 个活跃源${failedCount > 0 ? ` · ${failedCount} 个异常` : ''}${lastFetch !== undefined ? ` · 最近采集 ${lastFetch.slice(0, 16)}Z` : ''}`,
-      metrics: { activeSources, failedSources: failedCount },
+      detail: `${activeSources}/${totalSources} 个启用源 · 异常 ${failedSources} · 陈旧 ${staleSources} · 无观测 ${unobservedSources}${lastFetch !== undefined ? ` · 最近采集尝试 ${lastFetch}` : ''}`,
+      metrics: {
+        activeSources,
+        totalSources,
+        failedSources,
+        staleSources,
+        unobservedSources,
+        staleMinutes: staleMs / 60_000,
+      },
       asOf: new Date().toISOString(),
     }
   } catch (error) {
     logger.warn('eco-overview: intelligence 代理失败', { err: error })
-    return { id: 'intelligence', status: 'degraded', detail: '代理不可达', asOf: new Date().toISOString() }
+    return {
+      id: 'intelligence',
+      status: 'degraded',
+      detail: '代理不可达',
+      asOf: new Date().toISOString(),
+    }
   }
 }
 
@@ -169,34 +207,56 @@ async function apiCard(): Promise<EcoOverviewCard> {
 }
 
 async function databaseCard(): Promise<EcoOverviewCard> {
-  try {
-    await prisma.$queryRaw`SELECT 1`
-    let mainStatus = 'unknown'
-    if (mainConfigured()) {
-      await getMainPrisma().$queryRaw`SELECT 1`
-      mainStatus = 'up'
-    }
-    return {
-      id: 'database',
-      status: 'up',
-      detail: `SQLite up · dsl_main ${mainStatus}`,
-      asOf: new Date().toISOString(),
-    }
-  } catch (error) {
-    logger.warn('eco-overview: database 检查失败', { err: error })
-    return { id: 'database', status: 'degraded', detail: '连接失败', asOf: new Date().toISOString() }
+  const probe = (configured: boolean, query: () => PromiseLike<unknown>): Promise<string> =>
+    configured
+      ? withinDeadline(
+          async () => {
+            await query()
+            return 'up'
+          },
+          () => 'degraded',
+          5_000,
+        )
+      : Promise.resolve('unknown')
+  const [sqlite, blog, main, open] = await Promise.all([
+    probe(true, () => prisma.$queryRaw`SELECT 1`),
+    probe(blogConfigured(), () => getBlogPrisma().$queryRaw`SELECT 1`),
+    probe(mainConfigured(), () => getMainPrisma().$queryRaw`SELECT 1`),
+    probe(openConfigured(), () => getOpenPrisma().$queryRaw`SELECT 1`),
+  ])
+  const values = [sqlite, blog, main, open]
+  return {
+    id: 'database',
+    status: values.includes('degraded')
+      ? 'degraded'
+      : values.includes('unknown')
+        ? 'unknown'
+        : 'up',
+    detail: `SQLite ${sqlite} · Blog ${blog} · Main ${main} · Open ${open}；不覆盖 Intelligence/YanXi`,
+    metrics: { sqlite, blog, main, open },
+    asOf: new Date().toISOString(),
   }
 }
 
 async function buildEcoOverview(): Promise<EcoOverview> {
-  const cards = await Promise.all([
-    diagramCard(),
-    blogCard(),
-    toolsCard(),
-    intelligenceCard(),
-    apiCard(),
-    databaseCard(),
-  ])
+  const sources: Array<[EcoOverviewCard['id'], () => Promise<EcoOverviewCard>]> = [
+    ['diagram', diagramCard],
+    ['blog', blogCard],
+    ['tools', toolsCard],
+    ['intelligence', intelligenceCard],
+    ['api', apiCard],
+    ['database', databaseCard],
+  ]
+  const cards = await Promise.all(
+    sources.map(([id, read]) =>
+      withinDeadline<EcoOverviewCard>(read, () => ({
+        id,
+        status: 'degraded',
+        detail: '检查超时或失败',
+        asOf: new Date().toISOString(),
+      })),
+    ),
+  )
   return { cards, cachedAt: new Date().toISOString() }
 }
 

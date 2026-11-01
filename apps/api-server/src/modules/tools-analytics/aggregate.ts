@@ -12,21 +12,6 @@ import type { ParsedAccessEntry } from './log-parser'
  * - 只输出日聚合计数，无用户画像、无会话、无行为序列。
  */
 
-/** 与 Tools 仓 TOOL_REGISTRY slug 一一对应（§13：URL 路径识别工具） */
-export const TOOL_SLUGS: readonly string[] = [
-  'json',
-  'jwt',
-  'base64',
-  'uuid',
-  'regex',
-  'markdown',
-  'timestamp',
-  'cron',
-  'yaml',
-  'url',
-  'hash',
-] as const
-
 export interface DailyAggregateRow {
   /** YYYY-MM-DD */
   date: string
@@ -42,6 +27,8 @@ export interface DailyAggregateRow {
 export interface AggregateOptions {
   /** 访客 token HMAC 密钥（部署侧配置；缺省用文档化的开发盐保证确定性） */
   salt?: string
+  /** Validated deployment manifest plus previously recorded historical slugs. */
+  toolSlugs?: readonly string[]
 }
 
 export const DEFAULT_DEV_SALT = 'dsl-tools-analytics-dev-salt'
@@ -81,7 +68,7 @@ export function deviceClassOf(userAgent: string): 'mobile' | 'desktop' | 'unknow
 }
 
 /** 页面路径 → 工具 slug（home=首页；other=未匹配页面；null=排除项：资产/健康检查） */
-export function slugForPath(path: string): string | null {
+export function slugForPath(path: string, toolSlugs: readonly string[] = []): string | null {
   const clean = path.split('?')[0]?.split('#')[0] ?? ''
   if (clean === '/' || clean === '/index.html') return 'home'
   if (HEALTH_PATHS.has(clean)) return null
@@ -95,7 +82,7 @@ export function slugForPath(path: string): string | null {
     return 'other'
   }
   const slug = match[1] ?? ''
-  return TOOL_SLUGS.includes(slug) ? slug : 'other'
+  return toolSlugs.includes(slug) ? slug : 'other'
 }
 
 /**
@@ -144,7 +131,7 @@ export function aggregateAccessEntries(
   for (const entry of entries) {
     if (entry.method !== 'GET' && entry.method !== 'HEAD') continue
     if (isNoise(entry)) continue
-    const slug = slugForPath(entry.path)
+    const slug = slugForPath(entry.path, options.toolSlugs)
     if (slug === null) continue
     const date = utcDateKey(entry.timestamp)
     const device = deviceClassOf(entry.userAgent)
@@ -193,7 +180,7 @@ export function siteDailyVisitors(
   for (const entry of entries) {
     if (entry.method !== 'GET' && entry.method !== 'HEAD') continue
     if (isNoise(entry)) continue
-    if (slugForPath(entry.path) === null) continue
+    if (slugForPath(entry.path, options.toolSlugs) === null) continue
     const date = utcDateKey(entry.timestamp)
     const device = deviceClassOf(entry.userAgent)
     const tokens = byDate.get(date) ?? new Set<string>()

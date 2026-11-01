@@ -32,6 +32,7 @@ const ROOT = process.cwd()
 const REQUIRED = [
   'apps/api-server/dist/index.js',
   'apps/api-server/dist/scripts/maintenance-cli.js',
+  'apps/api-server/dist/scripts/backup-crypto.js',
 ]
 
 /** 复制目录，支持按文件排除（数据库等） */
@@ -69,22 +70,24 @@ function buildReleasePackageJson(original) {
   pkg.scripts = {
     start: 'node dist/index.js',
     migrate: 'prisma migrate deploy',
-    generate: 'prisma generate',
+    'migrate:main': 'prisma migrate deploy --schema prisma-main/schema.prisma',
+    'migrate:open': 'prisma migrate deploy --schema prisma-open/schema.prisma',
+    generate:
+      'prisma generate && prisma generate --schema prisma-blog/schema.prisma && prisma generate --schema prisma-main/schema.prisma && prisma generate --schema prisma-open/schema.prisma',
     maintenance: 'node dist/scripts/maintenance-cli.js',
   }
   return pkg
 }
 
-/** pnpm 10/11 默认阻止依赖构建脚本；allowlist 的新家是 pnpm-workspace.yaml
- *  （package.json 的 pnpm 字段自 pnpm 11 起不再读取）——随包携带。 */
+/** Match the repository's pnpm 11 explicit dependency build permissions. */
 function buildReleasePnpmWorkspaceYaml() {
   // 不写注释：pnpm 内置 YAML 解析器对含全角括号的中文注释报 bad indentation
   return [
-    'onlyBuiltDependencies:',
-    '  - prisma',
-    '  - "@prisma/client"',
-    '  - "@prisma/engines"',
-    '  - "@node-rs/argon2"',
+    'allowBuilds:',
+    '  prisma: true',
+    '  "@prisma/client": true',
+    '  "@prisma/engines": true',
+    '  "@node-rs/argon2": true',
     '',
   ].join('\n')
 }
@@ -141,7 +144,7 @@ function main() {
   const version = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
   const bundleName = `digitalscopelab-api-release-v${version}`
   const bundleDir = path.join(OUT_DIR, bundleName)
-  if (existsSync(bundleDir)) rmSync(bundleDir, { recursive: true, force: true })
+  if (existsSync(bundleDir)) throw new Error('输出目录已存在，请指定新的输出目录，避免覆盖既有工件')
 
   // API：dist（含 maintenance 入口）+ prisma（migrations + schema；数据库文件排除）
   copyDir(path.join(ROOT, 'apps/api-server/dist'), path.join(bundleDir, 'api-server/dist'))
@@ -153,6 +156,10 @@ function main() {
   })
   mkdirSync(path.join(bundleDir, 'api-server/prisma/data'), { recursive: true })
   writeFileSync(path.join(bundleDir, 'api-server/prisma/data/.gitkeep'), '')
+  // Blog only carries its client schema; migrations remain owned by the Blog repository.
+  for (const schema of ['prisma-blog', 'prisma-main', 'prisma-open']) {
+    copyDir(path.join(ROOT, 'apps/api-server', schema), path.join(bundleDir, 'api-server', schema))
+  }
   copyFileSync(path.join(ROOT, '.env.example'), path.join(bundleDir, 'api-server/.env.example'))
   const originalPkg = JSON.parse(
     readFileSync(path.join(ROOT, 'apps/api-server/package.json'), 'utf8'),

@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { __resetManifestCacheForTest, fetchToolsManifest } from '../src/modules/tools-analytics/manifest.service'
+import {
+  __resetManifestCacheForTest,
+  fetchToolsManifest,
+} from '../src/modules/tools-analytics/manifest.service'
+import { validateManifest } from '../src/modules/tools-analytics/manifest.service'
 
 /**
  * W1.1/C14：部署清单拉取契约——双冻结端点（生产 https 常量 / 本地评审
@@ -27,6 +31,22 @@ function mockFetchOnce(payload: unknown, ok = true, status = 200) {
 }
 
 describe('fetchToolsManifest（W1.1/C14）', () => {
+  it('rejects duplicate/reserved slugs and invalid timestamps', () => {
+    expect(
+      validateManifest({
+        ...VALID_MANIFEST,
+        tools: [VALID_MANIFEST.tools[0], VALID_MANIFEST.tools[0]],
+      }),
+    ).toBeNull()
+    expect(validateManifest({ ...VALID_MANIFEST, buildTime: 'invalid' })).toBeNull()
+    expect(
+      validateManifest({
+        ...VALID_MANIFEST,
+        count: 1,
+        tools: [{ ...VALID_MANIFEST.tools[0], slug: 'home' }],
+      }),
+    ).toBeNull()
+  })
   afterEach(() => {
     __resetManifestCacheForTest()
     vi.unstubAllGlobals()
@@ -70,11 +90,13 @@ describe('fetchToolsManifest（W1.1/C14）', () => {
   })
 
   it('请求带 redirect:error 与超时信号（约束采样）', async () => {
-    const fetchMock = vi.fn(async (_url: string, init?: { redirect?: string; signal?: AbortSignal }) => {
-      expect(init?.redirect).toBe('error')
-      expect(init?.signal).toBeInstanceOf(AbortSignal)
-      return { ok: true, status: 200, json: async () => VALID_MANIFEST }
-    }) as unknown as typeof fetch
+    const fetchMock = vi.fn(
+      async (_url: string, init?: { redirect?: string; signal?: AbortSignal }) => {
+        expect(init?.redirect).toBe('error')
+        expect(init?.signal).toBeInstanceOf(AbortSignal)
+        return { ok: true, status: 200, json: async () => VALID_MANIFEST }
+      },
+    ) as unknown as typeof fetch
     vi.stubGlobal('fetch', fetchMock)
     __resetManifestCacheForTest()
     expect((await fetchToolsManifest(true))?.count).toBe(2)

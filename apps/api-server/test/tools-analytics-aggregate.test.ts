@@ -5,14 +5,19 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import {
-  TOOL_SLUGS,
-  aggregateAccessEntries,
+  aggregateAccessEntries as aggregate,
   deviceClassOf,
   siteDailyVisitors,
-  slugForPath,
+  slugForPath as classify,
   visitorToken,
 } from '../src/modules/tools-analytics/aggregate'
 import { parseAccessLog } from '../src/modules/tools-analytics/log-parser'
+import { fixtureManifest } from './tools-manifest.fixture'
+
+const toolSlugs = fixtureManifest.tools.map((tool) => tool.slug)
+const slugForPath = (path: string) => classify(path, toolSlugs)
+const aggregateAccessEntries = (entries: Parameters<typeof aggregate>[0]) =>
+  aggregate(entries, { toolSlugs })
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -178,10 +183,9 @@ describe('W1.1/C14：5xx 分桶与 slug 清单补齐', () => {
     expect(other?.serverErrorCount).toBe(1) // 未注册 slug 的 500 归 other
   })
 
-  it('TOOL_SLUGS 覆盖 11 工具（与 tools 仓 registry 同步）', () => {
-    expect(TOOL_SLUGS).toHaveLength(11)
-    expect(TOOL_SLUGS).toContain('yaml')
-    expect(TOOL_SLUGS).toContain('url')
-    expect(TOOL_SLUGS).toContain('hash')
+  it('new tools classify from the supplied manifest without changing the classifier', () => {
+    expect(classify('/tools/new-tool', ['new-tool'])).toBe('new-tool')
+    expect(classify('/tools/new-tool', [])).toBe('other')
+    expect(classify('/tools/retired', ['retired'])).toBe('retired')
   })
 })

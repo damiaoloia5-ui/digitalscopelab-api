@@ -3,8 +3,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { Router } from 'express'
 import express from 'express'
 
-import { logger } from '../../lib/logger'
-import { runArgv } from '../../lib/run-command'
+import { enqueueOpenDeployment } from './deployment.service'
 import { WEBHOOK_TIMESTAMP_WINDOW_SECONDS } from '../../lib/webhook'
 
 /**
@@ -22,7 +21,6 @@ import { WEBHOOK_TIMESTAMP_WINDOW_SECONDS } from '../../lib/webhook'
  *   http://127.0.0.1:3000/api/v1/hooks/open/rebuild。
  */
 
-const ALLOWED_COMMAND_CHARS = /^[A-Za-z0-9_\-./:\\ ]+$/
 const seenSignatures = new Map<string, number>()
 
 function pruneSeen(): void {
@@ -40,7 +38,7 @@ function verifySignature(
 ): boolean {
   const expected = createHmac('sha256', secret).update(`${timestamp}:${rawBody}`).digest('hex')
   const provided = signature.startsWith('sha256=') ? signature.slice('sha256='.length) : ''
-  if (provided.length !== expected.length) return false
+  if (!/^[a-f0-9]{64}$/.test(provided)) return false
   return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(provided, 'hex'))
 }
 
@@ -58,20 +56,14 @@ export const openRebuildRouter = Router()
 // （全局 express.json 已在更外层，路由级 text 中间件覆盖之）
 openRebuildRouter.use(express.text({ type: '*/*', limit: '64kb' }))
 
-openRebuildRouter.post('/rebuild', async (req, res) => {
+openRebuildRouter.post('/rebuild', async (req, res, next) => {
   const secret = process.env.OPEN_REBUILD_SECRET
   const secretNext = process.env.OPEN_REBUILD_SECRET_NEXT
-  const command = process.env.OPEN_REBUILD_COMMAND
-  if (
-    secret === undefined ||
-    secret.length === 0 ||
-    command === undefined ||
-    command.length === 0
-  ) {
+  if (secret === undefined || secret.length === 0) {
     res.status(501).json({
       error: {
         code: 'NOT_CONFIGURED',
-        message: 'open rebuild 未配置（OPEN_REBUILD_SECRET / OPEN_REBUILD_COMMAND）',
+        message: 'open rebuild 未配置（OPEN_REBUILD_SECRET）',
       },
     })
     return
@@ -98,36 +90,12 @@ openRebuildRouter.post('/rebuild', async (req, res) => {
   }
   seenSignatures.set(replayKey, Date.now() + WEBHOOK_TIMESTAMP_WINDOW_SECONDS * 1000)
 
-  // 命令白名单：只允许路径/参数安全字符集（显式拒绝一切 shell 元字符语义）
-  if (!ALLOWED_COMMAND_CHARS.test(command)) {
-    res.status(500).json({
-      error: {
-        code: 'INVALID_COMMAND_CONFIG',
-        message: 'OPEN_REBUILD_COMMAND 含白名单外字符（无 shell 执行契约：包装为脚本文件后调用）',
-      },
-    })
-    return
+  try {
+    const job = await enqueueOpenDeployment('legacy.webhook')
+    res.status(202).json({ status: 'QUEUED', deploymentId: job.id })
+  } catch (error) {
+    next(error)
   }
-  const [file, ...args] = command.trim().split(/\s+/)
-  if (file === undefined || file.length === 0) {
-    res
-      .status(500)
-      .json({ error: { code: 'INVALID_COMMAND_CONFIG', message: 'OPEN_REBUILD_COMMAND 为空' } })
-    return
-  }
-
-  const result = await runArgv(file, args, { timeoutMs: 15 * 60_000 })
-  if (result.code !== 0) {
-    logger.error('[open-rebuild] 重建命令执行失败', {
-      code: result.code,
-      stderr: result.stderr.slice(0, 500),
-    })
-    res.status(500).json({
-      error: { code: 'REBUILD_FAILED', message: '重建命令执行失败（详见服务端日志）' },
-    })
-    return
-  }
-  res.json({ status: 'ok', rebuiltAt: new Date().toISOString() })
 })
 
 openRebuildRouter.get('/rebuild', (_req, res) => {

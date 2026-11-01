@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto'
 import { getEnv } from '../../config/env'
 import { ServiceUnavailableError } from '../../lib/errors'
 import { getMainPrisma, mainConfigured } from '../main-cms/main.client'
 
-import { TOOL_SLUGS, aggregateAccessEntries, siteDailyVisitors, type DailyAggregateRow } from './aggregate'
-import { fetchToolsManifest } from './manifest.service'
+import { aggregateAccessEntries, siteDailyVisitors, type DailyAggregateRow } from './aggregate'
+import { fetchToolsManifest, validateManifest, type ToolsManifest } from './manifest.service'
 import { parseAccessLog, type ParsedAccessEntry } from './log-parser'
 
 /**
@@ -17,7 +18,7 @@ import { parseAccessLog, type ParsedAccessEntry } from './log-parser'
  * 未接入部署日志前恒为 LOCAL_SAMPLE，Admin 端明示「本地样例」。
  */
 
-export type ToolsDataSource = 'LOCAL_SAMPLE' | 'LIVE'
+export type ToolsDataSource = 'LOCAL_SAMPLE' | 'LIVE' | 'UNKNOWN'
 
 export interface ToolsDaySummary {
   date: string
@@ -39,7 +40,10 @@ export interface ToolsAnalyticsOverview {
   notFound30d: number
   /** W1.1/C14：近 30 日 5xx 总数 */
   serverError30d: number
-  toolsRegistered: number
+  toolsRegistered: number | null
+  manifest: ToolsManifest | null
+  lastIngestAt: string | null
+  freshness: 'FRESH' | 'STALE' | 'UNKNOWN'
 }
 
 export interface ToolsUsageRow {
@@ -56,22 +60,22 @@ export interface ToolsUsageReport {
   dataSource: ToolsDataSource
   days: number
   rows: ToolsUsageRow[]
+  manifest: ToolsManifest | null
 }
 
 export const ESTIMATED_VISITOR_METHODOLOGY_ZH =
   '估算日活访客：按日盐化 HMAC 对（IP + 设备类）生成当日轮换 token 去重估算；Tools 无账号体系，非账号级精确 DAU；不存储 IP 或跨日指纹。跨工具访问按工具分别计数（站点级口径在 Admin 展示为各行之和，含跨工具重复）。'
 
-/** W1.1/C14（Q3）：注册工具数不再硬编码——优先取部署清单（tools 仓
- *  registry 构建产物，经 manifest.service 拉取）；清单不可达时回退聚合层
- *  slug 清单长度并标注 derivedFrom（诚实降级，不用过期数字冒充）。 */
-async function registeredToolCount(): Promise<number> {
-  const manifest = await fetchToolsManifest()
-  if (manifest !== null) return manifest.count
-  return TOOL_SLUGS.length
-}
-
+/** 写入来源在导入时冻结；读取时不能用当前环境变量重新标记旧数据。 */
 function dataSourceFromEnv(): ToolsDataSource {
   return getEnv().toolsAnalyticsSource === 'live' ? 'LIVE' : 'LOCAL_SAMPLE'
+}
+
+function sourceFromRows(rows: Array<{ dataSource: string }>): ToolsDataSource {
+  const sources = new Set(rows.map((row) => row.dataSource))
+  if (sources.size !== 1) return 'UNKNOWN'
+  const source = [...sources][0]
+  return source === 'LIVE' || source === 'LOCAL_SAMPLE' ? source : 'UNKNOWN'
 }
 
 function requireMainPrisma() {
@@ -118,24 +122,25 @@ function windowDates(lastDate: string, days: number): string[] {
   return keys
 }
 
-export async function getToolsAnalyticsOverview(): Promise<ToolsAnalyticsOverview> {
+export async function getToolsAnalyticsOverview(now = new Date()): Promise<ToolsAnalyticsOverview> {
   const mainPrisma = requireMainPrisma()
   const rows = await mainPrisma.toolDailyAggregate.findMany({ orderBy: { date: 'desc' } })
 
   const summaries = daySummaries(rows)
   const dates = [...summaries.keys()].sort()
   const lastDate = dates.at(-1) ?? null
-  const today = lastDate !== null ? (summaries.get(lastDate) ?? null) : null
-  const yesterday = dates.length > 1 ? (summaries.get(dates.at(-2) ?? '') ?? null) : null
+  const todayKey = now.toISOString().slice(0, 10)
+  const yesterdayKey = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10)
+  const today = summaries.get(todayKey) ?? null
+  const yesterday = summaries.get(yesterdayKey) ?? null
 
   const fillWindow = (days: number): ToolsDaySummary[] => {
-    if (lastDate === null) return []
-    return windowDates(lastDate, days).map(
+    return windowDates(todayKey, days).map(
       (date) => summaries.get(date) ?? { date, estimatedVisitors: 0, pageViews: 0, notFound: 0 },
     )
   }
 
-  const trend30keys = new Set(lastDate !== null ? windowDates(lastDate, 30) : [])
+  const trend30keys = new Set(windowDates(todayKey, 30))
   const rows30 = rows.filter((row) => trend30keys.has(row.date))
   const toolTotals = new Map<string, number>()
   let pageViews30 = 0
@@ -156,8 +161,12 @@ export async function getToolsAnalyticsOverview(): Promise<ToolsAnalyticsOvervie
     }))
     .sort((a, b) => b.pageViews - a.pageViews)
 
+  const manifest = await fetchToolsManifest()
+  const lastIngest = await mainPrisma.toolAnalyticsIngest.findFirst({
+    orderBy: { createdAt: 'desc' },
+  })
   return {
-    dataSource: dataSourceFromEnv(),
+    dataSource: sourceFromRows(rows),
     methodology: ESTIMATED_VISITOR_METHODOLOGY_ZH,
     coverage: { firstDate: dates[0] ?? null, lastDate: lastDate ?? null },
     today,
@@ -167,23 +176,28 @@ export async function getToolsAnalyticsOverview(): Promise<ToolsAnalyticsOvervie
     topTools,
     notFound30d: notFound30,
     serverError30d: serverError30,
-    toolsRegistered: await registeredToolCount(),
+    toolsRegistered: manifest?.count ?? null,
+    manifest,
+    lastIngestAt: lastIngest?.createdAt.toISOString() ?? null,
+    freshness:
+      lastDate === null || lastIngest === null
+        ? 'UNKNOWN'
+        : lastDate < yesterdayKey ||
+            now.getTime() - lastIngest.createdAt.getTime() > 36 * 60 * 60_000
+          ? 'STALE'
+          : 'FRESH',
   }
 }
 
-export async function getToolsUsageReport(days = 30): Promise<ToolsUsageReport> {
+export async function getToolsUsageReport(days = 30, now = new Date()): Promise<ToolsUsageReport> {
   const mainPrisma = requireMainPrisma()
   const latest = await mainPrisma.toolDailyAggregate.findFirst({ orderBy: { date: 'desc' } })
   if (latest === null) {
-    return { dataSource: dataSourceFromEnv(), days, rows: [] }
+    return { dataSource: 'UNKNOWN', days, rows: [], manifest: await fetchToolsManifest() }
   }
-  const fromDate = new Date(
-    new Date(`${latest.date}T00:00:00Z`).getTime() - (days - 1) * 86_400_000,
-  )
-    .toISOString()
-    .slice(0, 10)
+  const fromDate = new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10)
   const rows = await mainPrisma.toolDailyAggregate.findMany({
-    where: { date: { gte: fromDate } },
+    where: { date: { gte: fromDate, lte: now.toISOString().slice(0, 10) } },
   })
 
   const byTool = new Map<string, ToolsUsageRow>()
@@ -208,7 +222,8 @@ export async function getToolsUsageReport(days = 30): Promise<ToolsUsageReport> 
   }
 
   return {
-    dataSource: dataSourceFromEnv(),
+    dataSource: sourceFromRows(rows),
+    manifest: await fetchToolsManifest(),
     days,
     rows: [...byTool.values()].sort((a, b) => b.pageViews - a.pageViews),
   }
@@ -219,37 +234,97 @@ export interface IngestResult {
   dates: string[]
   invalidLines: number
   parsedEntries: number
+  manifestHash: string
+  dataSource: ToolsDataSource
 }
 
 /** 幂等入库：按（date,toolSlug,deviceClass）upsert，重跑同日志结果一致 */
-export async function ingestAccessLog(content: string): Promise<IngestResult> {
+export async function ingestAccessLog(
+  content: string,
+  suppliedManifest?: ToolsManifest,
+): Promise<IngestResult> {
   const mainPrisma = requireMainPrisma()
   const salt = getEnv().toolsAnalyticsSalt
   const parsed = parseAccessLog(content)
-  const aggregated = aggregateAccessEntries(parsed.entries, { salt })
-
-  for (const row of aggregated) {
-    await mainPrisma.toolDailyAggregate.upsert({
-      where: {
-        date_toolSlug_deviceClass: {
-          date: row.date,
-          toolSlug: row.toolSlug,
-          deviceClass: row.deviceClass,
+  const manifest =
+    suppliedManifest === undefined ? await fetchToolsManifest() : validateManifest(suppliedManifest)
+  if (manifest === null)
+    throw new ServiceUnavailableError('可信 Tools manifest 不可用，拒绝写入统计')
+  const dataSource = dataSourceFromEnv()
+  const manifestJson = JSON.stringify(manifest)
+  const manifestHash = createHash('sha256').update(manifestJson).digest('hex')
+  const history = await mainPrisma.toolDailyAggregate.findMany({ select: { toolSlug: true } })
+  const toolSlugs = [
+    ...new Set([...manifest.tools.map((tool) => tool.slug), ...history.map((row) => row.toolSlug)]),
+  ]
+  const aggregated = aggregateAccessEntries(parsed.entries, { salt, toolSlugs })
+  const dates = [...new Set(aggregated.map((row) => row.date))].sort()
+  await mainPrisma.$transaction(
+    async (tx) => {
+      // A database is one provenance boundary. Never relabel existing samples as LIVE.
+      const incompatible = await tx.toolDailyAggregate.count({
+        where: { dataSource: { not: dataSource } },
+      })
+      if (incompatible > 0)
+        throw new ServiceUnavailableError('统计库包含其他来源或未核验旧数据，请使用隔离数据库')
+      const existing = await tx.toolDailyAggregate.findMany({ where: { date: { in: dates } } })
+      for (const previous of existing) {
+        const next = aggregated.find(
+          (row) =>
+            row.date === previous.date &&
+            row.toolSlug === previous.toolSlug &&
+            row.deviceClass === previous.deviceClass,
+        )
+        if (
+          !next ||
+          next.pageViews < previous.pageViews ||
+          next.notFoundCount < previous.notFoundCount ||
+          next.serverErrorCount < previous.serverErrorCount ||
+          next.estimatedVisitors < previous.estimatedVisitors
+        )
+          throw new ServiceUnavailableError(
+            '日志缺失已有分组或计数减少；请合并轮转日志后按完整 UTC 日期重放',
+          )
+      }
+      for (const row of aggregated) {
+        await tx.toolDailyAggregate.upsert({
+          where: {
+            date_toolSlug_deviceClass: {
+              date: row.date,
+              toolSlug: row.toolSlug,
+              deviceClass: row.deviceClass,
+            },
+          },
+          update: {
+            pageViews: row.pageViews,
+            estimatedVisitors: row.estimatedVisitors,
+            notFoundCount: row.notFoundCount,
+            serverErrorCount: row.serverErrorCount,
+            dataSource,
+            manifestHash,
+          },
+          create: { ...row, dataSource, manifestHash },
+        })
+      }
+      await tx.toolAnalyticsIngest.create({
+        data: {
+          logHash: createHash('sha256').update(content).digest('hex'),
+          manifestHash,
+          manifestJson,
+          dataSource,
+          datesJson: JSON.stringify(dates),
+          rowsWritten: aggregated.length,
         },
-      },
-      update: {
-        pageViews: row.pageViews,
-        estimatedVisitors: row.estimatedVisitors,
-        notFoundCount: row.notFoundCount,
-        serverErrorCount: row.serverErrorCount,
-      },
-      create: row,
-    })
-  }
+      })
+    },
+    { isolationLevel: 'Serializable' },
+  )
 
   return {
     rowsWritten: aggregated.length,
-    dates: [...new Set(aggregated.map((row) => row.date))].sort(),
+    dates,
+    manifestHash,
+    dataSource,
     invalidLines: parsed.invalidLines,
     parsedEntries: parsed.entries.length,
   }

@@ -3,7 +3,14 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import request from 'supertest'
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fixtureManifest } from './tools-manifest.fixture'
+import type * as ManifestService from '../src/modules/tools-analytics/manifest.service'
+
+vi.mock('../src/modules/tools-analytics/manifest.service', async (importOriginal) => ({
+  ...(await importOriginal<typeof ManifestService>()),
+  fetchToolsManifest: async () => fixtureManifest,
+}))
 
 import { createApp } from '../src/app'
 import { prisma } from '../src/lib/prisma'
@@ -49,13 +56,38 @@ function loadFixture(): string {
 beforeEach(async () => {
   await resetPlatformDatabase()
   await main.toolDailyAggregate.deleteMany()
+  await main.toolAnalyticsIngest.deleteMany()
 })
 
 afterAll(async () => {
   await main.toolDailyAggregate.deleteMany()
+  await main.toolAnalyticsIngest.deleteMany()
 })
 
 describe('ingestAccessLog', () => {
+  it('rejects a truncated replay instead of silently reducing or retaining contradictory daily groups', async () => {
+    await ingestAccessLog(loadFixture())
+    const before = await main.toolDailyAggregate.findMany()
+    const truncated = loadFixture()
+      .split('\n')
+      .find((line) => line.includes('GET /tools/json'))!
+    await expect(ingestAccessLog(truncated)).rejects.toThrow('完整 UTC 日期')
+    expect(await main.toolDailyAggregate.findMany()).toEqual(before)
+  })
+  it('records manifest provenance, refuses unknown-source mixing and fails closed without a valid manifest', async () => {
+    const result = await ingestAccessLog(loadFixture(), fixtureManifest)
+    expect(result.manifestHash).toMatch(/^[a-f0-9]{64}$/)
+    const receipt = await main.toolAnalyticsIngest.findFirstOrThrow()
+    expect(receipt.manifestHash).toBe(result.manifestHash)
+    expect(receipt.manifestJson).toBe(JSON.stringify(fixtureManifest))
+    expect(receipt.dataSource).toBe('LOCAL_SAMPLE')
+    await main.toolDailyAggregate.updateMany({ data: { dataSource: 'LIVE' } })
+    await expect(ingestAccessLog(loadFixture(), fixtureManifest)).rejects.toThrow('隔离数据库')
+    expect(await main.toolAnalyticsIngest.count()).toBe(1)
+    await expect(
+      ingestAccessLog(loadFixture(), { ...fixtureManifest, count: 999 }),
+    ).rejects.toThrow('manifest')
+  })
   it('writes day aggregates and is idempotent on rerun', async () => {
     const first = await ingestAccessLog(loadFixture())
     expect(first.dates).toEqual(['2026-09-27', '2026-09-28'])
@@ -82,9 +114,19 @@ describe('ingestAccessLog', () => {
 })
 
 describe('getToolsAnalyticsOverview', () => {
+  it('does not call historical rows today or yesterday, and preserves source independently of freshness', async () => {
+    await ingestAccessLog(loadFixture(), fixtureManifest)
+    const old = await getToolsAnalyticsOverview(new Date('2026-11-01T00:00:00Z'))
+    expect(old.today).toBeNull()
+    expect(old.yesterday).toBeNull()
+    expect(old.dataSource).toBe('LOCAL_SAMPLE')
+    expect(old.topTools).toEqual([])
+    expect(old.coverage.lastDate).toBe('2026-09-28')
+    expect(old.trend7d.at(-1)?.date).toBe('2026-11-01')
+  })
   it('reports LOCAL_SAMPLE source, top tools, and 404 count from the fixture', async () => {
     await ingestAccessLog(loadFixture())
-    const overview = await getToolsAnalyticsOverview()
+    const overview = await getToolsAnalyticsOverview(new Date('2026-09-28T12:00:00Z'))
 
     expect(overview.dataSource).toBe('LOCAL_SAMPLE')
     expect(overview.coverage).toEqual({ firstDate: '2026-09-27', lastDate: '2026-09-28' })
@@ -108,7 +150,7 @@ describe('getToolsAnalyticsOverview', () => {
 describe('getToolsUsageReport', () => {
   it('aggregates per-tool usage with device split', async () => {
     await ingestAccessLog(loadFixture())
-    const report = await getToolsUsageReport(30)
+    const report = await getToolsUsageReport(30, new Date('2026-09-28T12:00:00Z'))
     expect(report.dataSource).toBe('LOCAL_SAMPLE')
     const json = report.rows.find((row) => row.toolSlug === 'json')
     expect(json).toMatchObject({ pageViews: 5 })
@@ -126,7 +168,7 @@ describe('admin endpoints', () => {
     const result = await request(app).get('/api/v1/admin/tools/analytics').set('Cookie', cookie)
     expect(result.status).toBe(200)
     expect(result.body.success).toBe(true)
-    expect(result.body.data.dataSource).toBe('LOCAL_SAMPLE')
+    expect(result.body.data.dataSource).toBe('UNKNOWN')
 
     const usage = await request(app).get('/api/v1/admin/tools/usage?days=7').set('Cookie', cookie)
     expect(usage.status).toBe(200)

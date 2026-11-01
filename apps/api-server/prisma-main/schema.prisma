@@ -122,7 +122,7 @@ model MainPublishRecord {
 /// 幂等：同一日期重新聚合走 upsert 覆盖；无 locale 维度——Tools 双语为
 /// 客户端切换（URL 无语言标记），访问日志无法安全推导语言（诚实省略）。
 model ToolDailyAggregate {
-  /// YYYY-MM-DD（服务器本地日期，按天聚合键）
+  /// YYYY-MM-DD（UTC 日期，按天聚合键）
   date              String
   /// home / json / jwt / base64 / uuid / regex / markdown / timestamp / cron / yaml / url / hash / other
   toolSlug          String
@@ -135,7 +135,23 @@ model ToolDailyAggregate {
   notFoundCount     Int
   /// 该分组的 5xx 服务端错误数（W1.1/C14，additive 默认 0——存量行语义=未知聚合期无记录）
   serverErrorCount  Int @default(0)
+  /// UNKNOWN marks legacy aggregates whose source has not been verified.
+  dataSource String @default("UNKNOWN")
+  manifestHash String? @db.VarChar(64)
 
   @@id([date, toolSlug, deviceClass])
   @@index([date])
+}
+
+/// No raw logs, IPs or visitor tokens. Audits classification and source per ingest.
+model ToolAnalyticsIngest {
+  id String @id @default(cuid())
+  logHash String @db.VarChar(64)
+  manifestHash String @db.VarChar(64)
+  manifestJson String @db.LongText
+  dataSource String
+  datesJson String @db.Text
+  rowsWritten Int
+  createdAt DateTime @default(now())
+  @@index([createdAt])
 }

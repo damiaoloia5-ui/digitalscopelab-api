@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync, readdirSync, rmSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -36,6 +37,65 @@ function backupDir(): string {
 }
 
 describe('backup-db.mjs fail-closed（生产无密钥环 → 拒绝明文备份）', () => {
+  it('encrypts a real isolated SQLite backup and restores rows; encryption failure leaves no plaintext', async () => {
+    mkdirSync(workDir, { recursive: true })
+    const database = path.join(workDir, 'roundtrip.db')
+    await execFileAsync(process.execPath, [
+      '--input-type=module',
+      '-e',
+      "import {DatabaseSync} from 'node:sqlite'; const db=new DatabaseSync(process.argv[1]); db.exec(\"CREATE TABLE fixture(id INTEGER PRIMARY KEY, value TEXT); INSERT INTO fixture VALUES(1, '备份恢复验证');\"); db.close()",
+      database,
+    ])
+    const failedDir = path.join(workDir, 'failed')
+    await expect(
+      execFileAsync(process.execPath, [scriptPath, database, failedDir], {
+        env: {
+          ...process.env,
+          APP_ENV: 'production',
+          DSL_KEYS_DIR: path.join(workDir, 'missing-keys'),
+        },
+      }),
+    ).rejects.toThrow()
+    expect(readdirSync(failedDir)).toEqual([])
+    const keys = path.join(workDir, 'keys')
+    await execFileAsync(process.execPath, [
+      path.resolve('apps/api-server/scripts/generate-envelope-keys.mjs'),
+      '--dir',
+      keys,
+    ])
+    const encryptedDir = path.join(workDir, 'encrypted')
+    await execFileAsync(process.execPath, [scriptPath, database, encryptedDir], {
+      env: { ...process.env, APP_ENV: 'production', DSL_KEYS_DIR: keys },
+    })
+    const files = readdirSync(encryptedDir)
+    expect(files).toHaveLength(1)
+    expect(files[0]).toMatch(/\.sqlite\.gz\.dslenc$/)
+    const encrypted = path.join(encryptedDir, files[0]!)
+    expect(readFileSync(encrypted, 'utf8')).not.toContain('备份恢复验证')
+    await execFileAsync(process.execPath, [
+      path.resolve('apps/api-server/node_modules/tsx/dist/cli.mjs'),
+      path.resolve('apps/api-server/src/scripts/backup-crypto.ts'),
+      'open',
+      '--keys',
+      keys,
+      '--file',
+      encrypted,
+    ])
+    const restored = encrypted.replace(/\.gz\.dslenc$/, '')
+    const result = await execFileAsync(process.execPath, [
+      '--input-type=module',
+      '-e',
+      "import{DatabaseSync}from'node:sqlite';const db=new DatabaseSync(process.argv[1]);console.log(JSON.stringify({integrity:db.prepare('PRAGMA integrity_check').all(),rows:db.prepare('SELECT * FROM fixture').all()}));db.close()",
+      restored,
+    ])
+    expect(JSON.parse(result.stdout)).toEqual({
+      integrity: [{ integrity_check: 'ok' }],
+      rows: [{ id: 1, value: '备份恢复验证' }],
+    })
+    expect(createHash('sha256').update(readFileSync(restored)).digest('hex')).toMatch(
+      /^[a-f0-9]{64}$/,
+    )
+  }, 30_000)
   it('NODE_ENV=production 且无 DSL_KEYS_DIR：非零退出、无产物、输出拒绝原因', async () => {
     mkdirSync(workDir, { recursive: true })
     writeFileSync(dbFile(), 'dummy')

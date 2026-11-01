@@ -14,7 +14,16 @@
  *       无外部 CLI 依赖（跨平台，生产 Linux 同样适用）。
  */
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  unlinkSync,
+  rmdirSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
@@ -33,7 +42,7 @@ function sealIfConfigured(gzPath) {
     .find((abs) => existsSync(abs))
   if (entry === undefined) {
     console.error('DSL_KEYS_DIR 已配置但未找到 backup-crypto 入口（先构建或使用仓库布局）')
-    process.exit(1)
+    throw new Error('backup-crypto entry missing')
   }
   const isTs = entry.endsWith('.ts')
   const command = isTs ? process.execPath : process.execPath
@@ -50,8 +59,7 @@ function sealIfConfigured(gzPath) {
     : [entry, 'seal', '--keys', keysDir, '--file', gzPath]
   const result = spawnSync(command, args, { stdio: 'inherit', env: process.env })
   if (result.status !== 0) {
-    console.error('备份加密失败（保持明文产物以便人工处置）')
-    process.exit(1)
+    throw new Error('备份加密失败；清理临时明文，保留上一份完整备份')
   }
   unlinkSync(gzPath)
   return { encrypted: true, file: `${gzPath}.dslenc` }
@@ -78,6 +86,7 @@ const args = process.argv.slice(2)
 const databasePath = resolveDatabasePath(args[0])
 const backupDir = args[1] ?? 'backups'
 const keep = Number.parseInt(args[2] ?? '7', 10)
+if (!Number.isSafeInteger(keep) || keep < 1) throw new Error('保留份数必须为正整数')
 
 // Phase 6.7 审计修复（fail-closed）：生产环境未配置密钥环时禁止产生明文备份——
 // 直接非零退出，不落任何产物。开发/测试环境保留显式明文降级（输出中标记）。
@@ -120,19 +129,23 @@ const prisma = new PrismaClient({
 })
 
 const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-const snapshotPath = path.resolve(backupDir, `db-${timestamp}.snapshot`)
+const staging = mkdtempSync(path.resolve(backupDir, '.pending-'))
+const snapshotPath = path.join(staging, `db-${timestamp}.snapshot`)
 
 try {
   // VACUUM INTO 不接受绑定参数，路径由本脚本生成（无注入面）
-  await prisma.$executeRawUnsafe(`VACUUM INTO '${snapshotPath.replace(/\\/g, '/')}'`)
+  await prisma.$executeRawUnsafe(
+    `VACUUM INTO '${snapshotPath.replace(/\\/g, '/').replace(/'/g, "''")}'`,
+  )
 
   const compressed = gzipSync((await import('node:fs')).readFileSync(snapshotPath))
-  const gzPath = path.join(backupDir, `db-${timestamp}.sqlite.gz`)
-  writeFileSync(gzPath, compressed)
+  const gzPath = path.join(staging, `db-${timestamp}.sqlite.gz`)
+  writeFileSync(gzPath, compressed, { mode: 0o600 })
   unlinkSync(snapshotPath)
 
   const finalArtifact = sealIfConfigured(gzPath)
-  const finalPath = finalArtifact.file
+  const finalPath = path.join(backupDir, path.basename(finalArtifact.file))
+  renameSync(finalArtifact.file, finalPath)
 
   // 轮转：按名称排序（含时间戳）淘汰最旧（.dslenc 与明文一并纳入清理）
   const backups = readdirSync(backupDir)
@@ -152,10 +165,12 @@ try {
       backup: finalPath,
       encrypted: finalArtifact.encrypted,
       sizeBytes: compressed.length,
-      kept: Math.min(backups.length + 1, keep),
+      kept: Math.min(backups.length, keep),
       timestamp,
     }),
   )
 } finally {
+  for (const name of readdirSync(staging)) unlinkSync(path.join(staging, name))
+  rmdirSync(staging)
   await prisma.$disconnect()
 }

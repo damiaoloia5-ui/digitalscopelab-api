@@ -10,6 +10,10 @@ import { openRebuildRouter } from '../src/modules/open/open-rebuild.routes'
  * 未配置 501 / CURRENT ✓ / NEXT ✓ / 第三方 401 / 过期 401 / 未来 401 /
  * 篡改 401 / 重放 401 / 白名单外命令字符 500。
  */
+vi.mock('../src/modules/open/deployment.service', () => ({
+  enqueueOpenDeployment: async () => ({ id: 123 }),
+}))
+
 const CURRENT = 'open-rebuild-secret-current'
 const NEXT = 'open-rebuild-secret-next'
 /** 成功命令：无参数、路径无空格、必成功退出（Windows hostname / Unix true） */
@@ -55,8 +59,8 @@ describe('POST /api/v1/hooks/open/rebuild', () => {
       .set('x-dsl-signature', sign(CURRENT, ts, body))
       .set('content-type', 'application/json')
       .send(body)
-    expect(res.status).toBe(200)
-    expect(res.body.status).toBe('ok')
+    expect(res.status).toBe(202)
+    expect(res.body.status).toBe('QUEUED')
   })
 
   it('NEXT 签名（轮换重叠期）→ 200；第三方 secret → 401', async () => {
@@ -71,7 +75,7 @@ describe('POST /api/v1/hooks/open/rebuild', () => {
       .set('x-dsl-signature', sign(NEXT, ts, bodyNext))
       .set('content-type', 'application/json')
       .send(bodyNext)
-    expect(resNext.status).toBe(200)
+    expect(resNext.status).toBe(202)
     const bodyOld = freshBody()
     const resOld = await request(app())
       .post('/hooks/open/rebuild')
@@ -110,7 +114,7 @@ describe('POST /api/v1/hooks/open/rebuild', () => {
       .set('x-dsl-signature', signature)
       .set('content-type', 'application/json')
       .send(body)
-    expect(first.status).toBe(200)
+    expect(first.status).toBe(202)
     const replay = await request(app())
       .post('/hooks/open/rebuild')
       .set('x-dsl-timestamp', String(ts))
@@ -129,7 +133,7 @@ describe('POST /api/v1/hooks/open/rebuild', () => {
     expect(resTamper.status).toBe(401)
   })
 
-  it('白名单外命令字符（shell 元字符）→ 500', async () => {
+  it('旧命令配置不再执行，签名请求只进入持久队列', async () => {
     vi.stubEnv('OPEN_REBUILD_SECRET', CURRENT)
     vi.stubEnv('OPEN_REBUILD_COMMAND', '/bin/sh -c "echo hacked"')
     const ts = Math.floor(Date.now() / 1000)
@@ -140,8 +144,8 @@ describe('POST /api/v1/hooks/open/rebuild', () => {
       .set('x-dsl-signature', sign(CURRENT, ts, body))
       .set('content-type', 'application/json')
       .send(body)
-    expect(res.status).toBe(500)
-    expect(res.body.error.code).toBe('INVALID_COMMAND_CONFIG')
+    expect(res.status).toBe(202)
+    expect(res.body.status).toBe('QUEUED')
   })
 
   it('GET → 405', async () => {

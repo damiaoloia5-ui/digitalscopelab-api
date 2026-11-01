@@ -5,6 +5,7 @@ import type { Request } from 'express'
 import { getEnv } from '../../config/env'
 import { AuthorizationError, NotFoundError, ValidationError } from '../../lib/errors'
 import { getOpenPrisma } from './open.client'
+import { listOpenDeployments } from './deployment.service'
 import { isValidCmsReadToken } from '../../lib/cms-token'
 import { sendSuccess } from '../../lib/response'
 import { currentUser, requireAdmin } from '../../middleware/auth'
@@ -61,6 +62,14 @@ openAdminRouter.use((_req, res, next) => {
 openAdminRouter.get('/overview', async (_req, res, next) => {
   try {
     sendSuccess(res, await getOpenOverview())
+  } catch (error) {
+    next(error)
+  }
+})
+
+openAdminRouter.get('/deployments', async (_req, res, next) => {
+  try {
+    sendSuccess(res, { items: await listOpenDeployments() })
   } catch (error) {
     next(error)
   }
@@ -332,11 +341,12 @@ openAdminRouter.delete('/source-files/:id', async (req, res, next) => {
 
 openAdminRouter.post('/rebuild', async (_req, res, next) => {
   try {
-    const env = getEnv()
-    await triggerOpenRebuild('admin.manual')
+    const deployment = await triggerOpenRebuild('admin.manual')
     sendSuccess(res, {
-      triggered: env.openPublishWebhookUrl !== null,
-      webhookUrlConfigured: env.openPublishWebhookUrl !== null,
+      triggered: true,
+      webhookUrlConfigured: false,
+      deploymentId: deployment.id,
+      status: deployment.status,
     })
   } catch (error) {
     next(error)

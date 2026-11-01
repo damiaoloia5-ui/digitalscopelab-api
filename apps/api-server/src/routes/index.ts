@@ -23,6 +23,7 @@ import { ecoOverviewRouter } from '../modules/overview/eco-overview.routes'
 import { openAdminRouter, openCmsPublicRouter } from '../modules/open/open.routes'
 import { openDownloadRouter } from '../modules/open/open-download.routes'
 import { openRebuildRouter } from '../modules/open/open-rebuild.routes'
+import { openDeploymentWorkerRouter } from '../modules/open/deployment.routes'
 import { diagramsRouter, projectsRouter } from '../modules/projects/projects.routes'
 import { healthRouter } from './health.routes'
 import { systemRouter } from './system.routes'
@@ -97,7 +98,11 @@ apiV1Router.get('/', (_req, res) => {
       { method: 'PATCH', path: '/api/v1/diagrams/:id', summary: '更新图表（标题/文档）' },
       { method: 'DELETE', path: '/api/v1/diagrams/:id', summary: '删除图表（软删）' },
       { method: 'GET', path: '/api/v1/admin/overview', summary: '运营总览（需管理员）' },
-      { method: 'GET', path: '/api/v1/admin/users', summary: '用户列表（搜索/分页，管理员可见完整标识）' },
+      {
+        method: 'GET',
+        path: '/api/v1/admin/users',
+        summary: '用户列表（搜索/分页，管理员可见完整标识）',
+      },
       { method: 'PATCH', path: '/api/v1/admin/users/:id/status', summary: '封禁/解封用户' },
       { method: 'GET', path: '/api/v1/admin/projects', summary: '全部项目列表' },
       { method: 'GET', path: '/api/v1/admin/logs', summary: '管理员操作审计（含 product 维度）' },
@@ -308,5 +313,6 @@ apiV1Router.use('/admin/open', openAdminRouter)
 apiV1Router.use('/cms/open', openCmsPublicRouter)
 apiV1Router.use('/open', openDownloadRouter)
 apiV1Router.use('/hooks/open', openRebuildRouter)
+apiV1Router.use('/hooks/open/worker', openDeploymentWorkerRouter)
 apiV1Router.use('/media', mediaPublicRouter)
 apiV1Router.use('/analytics', analyticsRouter)
