@@ -1,130 +1,195 @@
-# DigitalScopeLab API（统一 API 服务）
+# DigitalScopeLab API
 
-> 生态当前状态与本轮验收边界：[工作区当前状态](../../docs/ECOSYSTEM_CURRENT_STATE.md)（2026-10-08）；历史记录不代表今天的生产状态。
+> **DigitalScopeLab 统一后端服务**
+> 认证、内容、平台管理、绘图云、开源发布 —— 一个 API，服务整个生态。
 
-DigitalScopeLab 生态的统一后端（版本以 package.json 为准），部署于
-`api.digitalscopelab.com`（PM2 `dsl-platform-api`，端口 3000；该域名保留为
-未来生态 Public API / Gateway 入口）。本仓经 git filter-repo 自原
-digitalscopelab-platform 抽取（ADR-026，相关路径历史保留），并承载生态
-部署基础设施锚点（nginx / pm2 / backup / staging / production 样例）。
+[![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933)](https://nodejs.org/)
+[![Express](https://img.shields.io/badge/Express-5-000000)](https://expressjs.com/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6)](https://www.typescriptlang.org/)
+[![Prisma](https://img.shields.io/badge/Prisma-ORM-2d3748)](https://www.prisma.io/)
+[![pnpm](https://img.shields.io/badge/pnpm-11-f69220)](https://pnpm.io/)
 
-## 职责（单进程 Express 5，模块边界 = ADR-022）
+## 项目简介
 
-| 模块                                                                        | 端点命名空间                    | 数据库                                            |
-| --------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------- |
-| 认证（手机验证码 / 密码 argon2id / 微信，服务端 Session + HttpOnly Cookie） | `/api/v1/auth/*`                | SQLite                                            |
-| Diagram 云端（项目 / 图表 CRUD，文档经 diagram-core 校验）                  | `/api/v1/projects`、`/diagrams` | SQLite                                            |
-| 平台公共（用户 / 审计 product 维度 / 配置 / 监控 / 分析）                   | `/api/v1/admin/*`               | SQLite                                            |
-| Blog CMS 写侧（状态机 / 修订 / 媒体 / 导入 / preflight / webhook 重建）     | `/api/v1/admin/blog/*`          | MySQL `dsl_blog`（schema 归 blog 仓，本仓持镜像） |
-| Main CMS + 发布链（校验 → 快照 → HMAC Webhook）                             | `/api/v1/admin/main/*`          | MySQL `dsl_main`（schema 归本仓）                 |
-| 构建期快照读取（main 站 SSG）                                               | `/api/v1/cms/main/published`    | X-CMS-Token（非会话）                             |
-| 埋点（白名单事件批次）                                                      | `/api/v1/analytics/events`      | SQLite                                            |
-| 媒体公读                                                                    | `/api/v1/media/:key`            | 文件系统（内容寻址 key）                          |
+**DigitalScopeLab API** 是 DigitalScopeLab 生态的统一后端服务，线上地址 `api.digitalscopelab.com`。它以 **Express 5 + TypeScript + zod + Prisma** 构建，采用「单一进程 + 清晰模块边界 + 多数据库客户端」的架构，为官网、管理后台、在线绘图、博客、情报平台、开源中心与工具箱提供统一的 REST API。
 
-Open 的 `/api/v1/admin/open/*`、`/api/v1/cms/open/published` 和 `/api/v1/open/dl/*`
-由第四个 Prisma 客户端 prisma-open / MySQL dsl_open 提供；新增任务迁移和 worker
-协议见 [本轮操作说明](docs/ECOSYSTEM-CLOSURE-20261008.md)。Tools 统计在 dsl_main，
-Intelligence 运营面经 HTTP 代理，不与其数据库跨仓耦合。
+核心设计目标：
 
-模块隔离：`BLOG_DATABASE_URL` / `MAIN_DATABASE_URL` / `OPEN_DATABASE_URL` 未配置时对应模块 503，
-Diagram 主服务不受影响。生产环境 env 校验 fail-fast（CORS_ORIGINS /
-AUTH_PEPPER / CMS_READ_TOKEN 强制）。
+- **一个入口，统一认证**：账号体系、会话管理、邮箱/手机验证码、密码登录与第三方登录统一收敛。
+- **模块自治**：认证、图表云、平台管理、博客 CMS、主站 CMS 与发布、统计埋点、媒体、开源模块各自独立，接口按 `/api/v1/<domain>/...` 划分。
+- **契约先行**：所有请求体与查询参数使用 zod 严格校验，共享类型集中在 `packages/types`。
+- **可验证交付**：49 个测试文件、373 条测试用例覆盖核心业务，并提供构建校验、数据库备份、恢复演练、健康检查与冒烟测试。
+- **安全默认**：helmet 安全响应头、速率限制、HttpOnly Session Cookie、argon2id 密码哈希、管理端接口强制鉴权。
+
+## 核心功能模块
+
+### 1. 认证与账号（`/api/v1/auth/*`）
+
+- 手机验证码登录、密码登录（argon2id 哈希）、微信登录
+- 服务端集中式 Session + HttpOnly Cookie
+- 统一身份模型，为全生态提供单点登录体验
+
+### 2. 在线绘图云（`/api/v1/projects`、`/api/v1/diagrams`）
+
+- 图表项目与文档的云端 CRUD
+- 图表文档由 `diagram-core` 进行结构与校验约束
+- 数据存储：SQLite + Prisma
+
+### 3. 平台管理（`/api/v1/admin/*`）
+
+- 用户管理、审计日志、系统配置、运行监控、统计分析
+- 管理员权限中间件 `requireAdmin` 强制校验
+- 数据可见性遵循后台项目的可见性契约
+
+### 4. 博客 CMS 写侧（`/api/v1/admin/blog/*`）
+
+- 文章状态机、版本修订、媒体管理、内容导入、发布前检查（preflight）、Webhook 触发重建
+- 数据存储：MySQL `dsl_blog` + Prisma
+
+### 5. 主站 CMS 与发布链（`/api/v1/admin/main/*`）
+
+- 内容校验 → 快照生成 → HMAC 签名 Webhook 通知构建
+- 数据存储：MySQL `dsl_main` + Prisma
+- 为静态站点提供带 `X-CMS-Token` 的构建期快照读取接口
+
+### 6. 统计埋点
+
+- 白名单事件校验，保证上报事件类型可控
+- 聚合统计供管理后台展示
+
+### 7. 媒体与开源模块
+
+- 媒体文件公开读取
+- Open 模块：开源项目、版本发布、发布包与下载（独立 Prisma 客户端，MySQL `dsl_open`）
+
+## 技术栈
+
+| 领域 | 选型 |
+|---|---|
+| 运行时 | Node.js ≥ 20 |
+| Web 框架 | Express 5 |
+| 语言 | TypeScript 5.9 |
+| 参数校验 | zod |
+| ORM / 数据库 | Prisma（SQLite / MySQL 多客户端） |
+| 安全 | helmet、速率限制、HttpOnly Cookie、argon2id |
+| 构建 | tsup + TypeScript |
+| 测试 | Vitest（49 文件 / 373 用例） |
+| 规范 | ESLint 10、Prettier |
+| 包管理 | pnpm 11 |
 
 ## 仓库结构
 
-```
-digitalscopelab-api/
+```text
+.
 ├── apps/
-│   └── api-server/            Express 5 + zod + helmet/限流 + tsup（dev/build 3000）
-│       ├── prisma/            Diagram SQLite schema + 迁移
-│       ├── prisma-blog/       dsl_blog 受控镜像（generate-only，ADR-023）
-│       ├── prisma-main/       dsl_main schema（本仓所有权）
-│       ├── prisma-open/       dsl_open schema + 增量迁移（本仓所有权）
-│       └── test/              集成测试（SQLite + MySQL 测试库）
+│   └── api-server/            # 统一 API 服务
+│       ├── prisma/            # 多数据源 schema、迁移与数据
+│       └── src/               # 路由、中间件、服务与领域模块
 ├── packages/
-│   ├── types/                 API 契约类型（所有者）
-│   ├── api-client/            统一 API 客户端（所有者；消费仓持镜像）
-│   ├── utils/                 工具（脱敏、格式化）
-│   ├── config/                共享 tsconfig + 版本号 + 运行时公共配置
-│   └── diagram-core/          图表领域核心（†受控镜像，所有者=diagram 仓，
-│                              仅用于云端保存时文档 serialize/校验）
-├── deploy/                    基础设施锚点（D6）：nginx / pm2 / backup（MySQL+SQLite）/
-│                              staging（smoke）/ production（RUNBOOK）
-├── docs/                      API / ARCHITECTURE / DATABASE / SECURITY / DEPLOYMENT / 决策记录
-└── scripts/                   构建、校验、打包、备份、恢复演练、健康检查
+│   ├── types/                 # 共享接口类型
+│   ├── api-client/            # 共享 API 客户端
+│   ├── utils/                 # 通用工具函数
+│   ├── config/                # 共享配置
+│   └── diagram-core/          # 图表文档核心校验能力
+├── deploy/                    # 部署、冒烟测试与运维配置
+├── docs/                      # 架构、API、数据库、安全、部署文档
+└── scripts/                   # 备份、演练、健康检查、打包脚本
 ```
-
-† 跨仓共享包按 ADR-027 治理：只在所有者仓修改，同变更集同步镜像，
-工作区根 `scripts/check-contracts-sync.mjs` 校验；
-Blog schema 镜像漂移用 `scripts/check-blog-schema-sync.mjs` 校验（ADR-023）。
 
 ## 快速开始
 
-```bash
-# 要求：Node ≥ 20，pnpm 11
-pnpm install                          # 安装依赖（自动 3× prisma generate）
-cp .env.example apps/api-server/.env  # 本地环境变量
-pnpm db:push                          # 创建本地 SQLite（Diagram 主库）
-pnpm dev:api                          # http://localhost:3000
-```
-
-MySQL（Blog/Main CMS 模块）：本机开发容器 `dsl-mysql-dev:3316`；
-测试库由 vitest global-setup 自动准备（schema 变更时才重新 db push）。
-完整环境变量说明见 `.env.example` 与 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
-
-## 常用命令
+> 环境要求：Node.js ≥ 20、pnpm ≥ 11，以及可用的 SQLite / MySQL（按模块需要）。
 
 ```bash
-pnpm lint                    # ESLint
-pnpm format:check            # Prettier 校验
-pnpm typecheck               # 全仓 TypeScript 严格检查
-pnpm test                    # Vitest（49 文件 / 373 用例：认证/项目/管理/Blog CMS/
-                             #  Main CMS/媒体/导入/修订 + 领域核心镜像回归）
-pnpm build                   # tsup 生产构建（内部包内联，Prisma 客户端 external）
-pnpm verify                  # format:check → lint → typecheck → test → build
-pnpm verify:production-build # 生产产物扫描（禁 localhost/mock-provider）
-pnpm start:api               # 运行 dist
-pnpm db:generate / db:push / db:migrate / db:studio      # Diagram SQLite
-pnpm db:blog:* / db:main:*   # MySQL 两库（详见 apps/api-server/package.json）
-pnpm backup:db               # SQLite 在线备份（VACUUM INTO + gzip + 轮转）
-pnpm backup:rehearsal        # 恢复演练
-pnpm health:check            # /health + /health/ready 探活
-pnpm smoke                   # staging 冒烟（deploy/staging/smoke-test.mjs）
-pnpm maintenance:cleanup     # 数据清理（dry-run / :run）
-pnpm version:sync            # 根版本号 -> packages/config
+# 1. 安装依赖
+pnpm install
+
+# 2. 准备环境变量
+cp .env.example .env
+# 按需填写数据库连接、会话密钥、CMS Token、Webhook 密钥等
+
+# 3. 生成 Prisma Client
+pnpm db:generate
+
+# 4. 初始化数据库（按需）
+pnpm db:push
+pnpm db:migrate
+pnpm db:main:migrate
+
+# 5. 启动开发服务
+pnpm dev
+# 或仅启动后端
+pnpm dev:api
+
+# 6. 完整验证（格式 + Lint + 类型 + 测试 + 构建）
+pnpm verify
 ```
 
-## 发布工件（ADR-026：每仓独立工件）
+### 常用脚本一览
 
-```bash
-pnpm build
-node scripts/package-source.mjs     # releases/digitalscopelab-source-v<ver>.tar.gz
-node scripts/package-release.mjs    # releases/digitalscopelab-api-release-v<ver>.tar.gz
-```
+| 脚本 | 作用 |
+|---|---|
+| `pnpm dev` / `dev:api` | 启动 workspace / 仅启动 API 服务 |
+| `pnpm build` | 构建全部 workspace 与后端产物 |
+| `pnpm lint` / `format` / `format:check` | 代码规范检查与格式化 |
+| `pnpm typecheck` | 根项目 + 全子包类型检查 |
+| `pnpm test` / `test:watch` | 运行 / 监听测试 |
+| `pnpm db:generate` | 生成 Prisma Client |
+| `pnpm db:push` / `db:migrate` / `db:migrate:dev` | 数据库推送 / 迁移 |
+| `pnpm db:main:migrate` | 主站数据库迁移 |
+| `pnpm db:studio` | 打开 Prisma Studio |
+| `pnpm backup:db` / `backup:rehearsal` | 数据库备份 / 恢复演练 |
+| `pnpm health:check` | 健康检查 |
+| `pnpm smoke` | 部署后冒烟测试 |
+| `pnpm maintenance:cleanup` | 维护清理任务（默认 dry-run） |
+| `pnpm package:source` / `package:release` | 源码包 / 发布包制作 |
+| `pnpm verify:production-build` | 校验生产构建产物 |
 
-API 发布工件自包含：dist（@digitalscopelab/* 已内联，无 workspace 依赖）+
-prisma schema/migrations（无任何数据库文件）+ 自包含 package.json（含 prisma CLI、
-start/migrate/maintenance 脚本，解压后 `pnpm install --prod --frozen-lockfile` 即可运行）
+## 文档导航
 
-- 运维脚本（backup/health/restore/smoke）+ Nginx/PM2 配置 + RUNBOOK。
-  打包内置硬审计（DB/env/私钥/node_modules/coverage/git 零容忍，违规即失败）。
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — 系统架构与模块边界
+- [`docs/API.md`](docs/API.md) — 接口说明
+- [`docs/DATABASE.md`](docs/DATABASE.md) — 数据库设计
+- [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — 本地开发指南
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — 部署说明
+- [`docs/SECURITY.md`](docs/SECURITY.md) — 安全基线与注意事项
+- [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md) — 项目规划
+- [`docs/DEVLOG.md`](docs/DEVLOG.md) — 开发日志
+- [`docs/decisions/`](docs/decisions/) — 架构决策记录（ADR）
 
-### Staging / Production 部署（同一流程）
+## 部署要点
 
-解压 → `cd api-server && cp .env.example .env && pnpm install --prod --frozen-lockfile
-&& npx prisma generate` → `npx prisma migrate deploy` →
-`pm2 start ../pm2/ecosystem.config.cjs --env <env>` → 健康验证。
-完整步骤与环境变量见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)、
-[deploy/production/RUNBOOK.md](deploy/production/RUNBOOK.md) 与工作区根
-`PRODUCTION_DEPLOYMENT_RUNBOOK.md`。生产机不执行 git 操作。
-Landing / 编辑器 / Admin 前端静态产物见 digitalscopelab-diagram / -admin 仓。
+- 生产环境通过环境变量注入全部敏感配置，禁止把密钥写入仓库
+- 启动前执行健康检查，上线后执行冒烟测试
+- 线上建议前置 Nginx 处理 TLS、静态资源与反向代理
+- 定期执行 `backup:db` 并借助 `backup:rehearsal` 做恢复演练
 
-## 更多文档
+## DigitalScopeLab 生态
 
-- [docs/API.md](docs/API.md) / [ARCHITECTURE.md](docs/ARCHITECTURE.md) /
-  [DATABASE.md](docs/DATABASE.md) / [SECURITY.md](docs/SECURITY.md) /
-  [DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- [docs/decisions/](docs/decisions/) —— ADR 同步副本（001–027；
-  001–025 撰写于拆分前的 platform 时期，026/027 记录仓拆分与共享包契约）
-- [CHANGELOG.md](CHANGELOG.md)
-- 生态级文档：工作区根 `ECOSYSTEM_ARCHITECTURE.md`、`DEPLOYMENT_TOPOLOGY.md`
+| 仓库 | 角色 |
+|---|---|
+| [digitalscopelab-main](https://github.com/damiaoloia5-ui/digitalscopelab-main) | 品牌官网 |
+| [digitalscopelab-admin](https://github.com/damiaoloia5-ui/digitalscopelab-admin) | 管理后台 |
+| [digitalscopelab-api](https://github.com/damiaoloia5-ui/digitalscopelab-api) | 统一后端（本仓库） |
+| [digitalscopelab-diagram](https://github.com/damiaoloia5-ui/digitalscopelab-diagram) | 在线绘图 |
+| [digitalscopelab-blog](https://github.com/damiaoloia5-ui/digitalscopelab-blog) | 博客系统 |
+| [digitalscopelab-intelligence](https://github.com/damiaoloia5-ui/digitalscopelab-intelligence) | 情报平台 |
+| [digitalscopelab-open](https://github.com/damiaoloia5-ui/digitalscopelab-open) | 开源中心 |
+| [digitalscopelab-tools](https://github.com/damiaoloia5-ui/digitalscopelab-tools) | 开发者工具箱 |
+| [digitalscopelab-yanxi](https://github.com/damiaoloia5-ui/digitalscopelab-yanxi) | 研析考研平台 |
+| [ambient-translate](https://github.com/damiaoloia5-ui/ambient-translate) | 语境翻译 |
+| [InkRealm](https://github.com/damiaoloia5-ui/InkRealm) | 墨境小说创作台 |
+
+## 项目状态
+
+- 当前版本：`v0.13.0`
+- 维护状态：持续迭代中
+- 许可证：未提供开源许可证文件，保留所有权利。
+
+## 贡献与反馈
+
+欢迎通过 Issue 反馈问题或提交建议；PR 请附带测试，并确保 `pnpm verify` 全部通过。
+
+---
+
+© DigitalScopeLab. All rights reserved.
